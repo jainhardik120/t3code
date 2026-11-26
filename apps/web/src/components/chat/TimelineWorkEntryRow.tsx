@@ -295,7 +295,8 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       ? workEntry.toolLifecycleStatus === "inProgress"
         ? "Thinking"
         : "Thought"
-      : questionHeading || (displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot));
+      : questionHeading ||
+        ctx.homePathDisplay(displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot));
   const answerPreview =
     workEntry.questionAnswer && hasQuestionAnswer(workEntry.questionAnswer)
       ? getQuestionAnswerPreview(workEntry.questionAnswer)
@@ -582,7 +583,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             ) : (
               <>
                 {expandedBody ? (
-                  <pre className={toolCallExpandedBodyClassName}>{expandedBody}</pre>
+                  <pre className={toolCallExpandedBodyClassName}>
+                    {ctx.homePathDisplay(expandedBody)}
+                  </pre>
                 ) : null}
                 {plainOutputFetches && workEntry.projectedItem ? (
                   <FetchedToolOutput

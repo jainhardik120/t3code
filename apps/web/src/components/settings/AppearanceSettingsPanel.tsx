@@ -348,6 +348,29 @@ export function AppearanceSettingsPanel() {
             />
           }
         />
+        <SettingsRow
+          {...searchableSetting("hide-home-directory")}
+          description="Show your home folder as ~ in messages, commands, output, and processes, so screen shares don't reveal your username. Copying keeps the full path."
+          resetAction={
+            settings.hideHomeDirectory !== DEFAULT_UNIFIED_SETTINGS.hideHomeDirectory ? (
+              <SettingResetButton
+                label="hide home folder"
+                onClick={() =>
+                  updateSettings({
+                    hideHomeDirectory: DEFAULT_UNIFIED_SETTINGS.hideHomeDirectory,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.hideHomeDirectory}
+              onCheckedChange={(checked) => updateSettings({ hideHomeDirectory: Boolean(checked) })}
+              aria-label="Hide home folder"
+            />
+          }
+        />
         <AdvancedSettings
           targetIds={[
             searchableSetting("panel-animations").id,

@@ -5,6 +5,7 @@ import { useLayoutEffect, useRef } from "react";
 
 import { useTheme } from "../../hooks/useTheme";
 import { useServerConfigs } from "../../state/entities";
+import { useHomePathDisplay } from "../../hooks/useHomePathDisplay";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import type { TurnItemSource } from "./timelineRowContext";
@@ -37,6 +38,7 @@ export function CommandOutputPanel(props: {
   );
   const scrollRef = useRef<HTMLDivElement>(null);
   const followRef = useRef(true);
+  const homePathDisplay = useHomePathDisplay();
   const text = data?.output.text ?? "";
   const { resolvedTheme } = useTheme();
 
@@ -52,7 +54,7 @@ export function CommandOutputPanel(props: {
     return data.running ? null : <div className="text-muted-foreground italic">No output.</div>;
   }
   // Parse after all hooks to preserve the text/theme compiler cache.
-  const spans = terminalOutputSpans(text, TERMINAL_PALETTES[resolvedTheme]);
+  const spans = terminalOutputSpans(homePathDisplay(text), TERMINAL_PALETTES[resolvedTheme]);
   return (
     <div>
       {data?.output.truncated ? (

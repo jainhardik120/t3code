@@ -23,6 +23,7 @@ import { createContext, Suspense, use, useEffect, useRef, useState, type ReactNo
 
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { useHomePathDisplay } from "../../hooks/useHomePathDisplay";
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { resolveDiffThemeName } from "../../lib/diffRendering";
 import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
@@ -199,6 +200,10 @@ export function CommandDetailsDialog({
   const fetchedItem = detail.data?.item;
   const item = fetchedItem?.type === "command_execution" ? fetchedItem : wireItem;
   const parsed = parseShellCommand(item.input);
+  // Displayed copies; matching against processes and copying keep the real paths.
+  const homePathDisplay = useHomePathDisplay();
+  const shownInput = homePathDisplay(item.input);
+  const shownParsed = shownInput === item.input ? parsed : parseShellCommand(shownInput);
   const [view, setView] = useState<"parsed" | "raw">("parsed");
   // Claude's run_in_background returns a notice; the real output keeps growing in a task file.
   const isBackground = item.output !== undefined && BACKGROUND_NOTICE.test(item.output);
@@ -236,7 +241,14 @@ export function CommandDetailsDialog({
     streams === null
       ? null
       : [streams.stdout, streams.stderr].filter((text) => text.length > 0).join("\n");
-  const sections = streams === null ? [] : outputSections(parsed, streams);
+  const sections =
+    streams === null
+      ? []
+      : outputSections(parsed, streams).map((section) => ({
+          ...section,
+          title: section.title === null ? null : homePathDisplay(section.title),
+          text: homePathDisplay(section.text),
+        }));
   const exitCode = item.exitCode;
   // Background commands keep running after their tool call returns, so look regardless of status.
   const activity = useThreadAgentActivity(environmentId, projectedItem.sourceThreadId);
@@ -274,10 +286,10 @@ export function CommandDetailsDialog({
     item.outputIndicatesFailure === true ||
     (exitCode !== undefined && exitCode !== 0);
   const duration = formatDuration(item.startedAt, item.completedAt);
-  const firstSummary = parsed.steps.find(
+  const firstSummary = shownParsed.steps.find(
     (step): step is Extract<ShellStep, { kind: "run" }> => step.kind === "run",
   );
-  const title = item.title ?? firstSummary?.summary ?? "Command";
+  const title = homePathDisplay(item.title ?? firstSummary?.summary ?? "Command");
 
   const outputRef = useRef<HTMLDivElement>(null);
   // Follow growing output like a terminal, unless the reader scrolled up.
@@ -338,9 +350,9 @@ export function CommandDetailsDialog({
                 {processNode.total.count > 1 ? ` · ${processNode.total.count} processes` : ""}
               </Badge>
             ) : null}
-            {parsed.cwd ? (
-              <Badge variant="outline" title={parsed.cwd}>
-                <FolderIcon /> {displayPath(parsed.cwd, workspaceRoot)}
+            {shownParsed.cwd ? (
+              <Badge variant="outline" title={shownParsed.cwd}>
+                <FolderIcon /> {displayPath(shownParsed.cwd, workspaceRoot)}
               </Badge>
             ) : null}
           </DialogDescription>
@@ -368,11 +380,11 @@ export function CommandDetailsDialog({
             />
             <div className="min-h-0 flex-1 overflow-auto px-4 py-3">
               {view === "raw" ? (
-                <CodeBlock code={item.input} language="bash" />
+                <CodeBlock code={shownInput} language="bash" />
               ) : (
                 <StepTimingCtx value={timings}>
                   <ParsedCommandView
-                    parsed={parsed}
+                    parsed={shownParsed}
                     workspaceRoot={workspaceRoot}
                     hideCwd
                     onSectionClick={scrollToSection}

@@ -26,6 +26,7 @@ import { CommandOutputPanel, useCommandOutputStreaming } from "./CommandOutputPa
 import { resolveExternalWebLinkHref } from "./externalLinkContextMenu";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { ShellCommandBlock } from "./ShellCommandBlock";
+import { useHomePathDisplay } from "../../hooks/useHomePathDisplay";
 import type { TurnItemSource } from "./timelineRowContext";
 
 interface V2ItemInspectorProps {
@@ -83,7 +84,9 @@ function StructuredValue({
   readonly highlightJson?: boolean;
   readonly language?: "typescript";
 }) {
-  const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+  const text = useHomePathDisplay()(
+    typeof value === "string" ? value : JSON.stringify(value, null, 2),
+  );
   const isJson = highlightJson && isJsonText(text);
   if (!text) return null;
   return (
@@ -120,12 +123,14 @@ function useFetchedTurnItem(
       : null,
     source?.detail,
   );
+  const homePathDisplay = useHomePathDisplay();
   const fetchedItem = detail.data?.item;
   const item = fetchedItem?.type === wireItem.type ? fetchedItem : wireItem;
+  const outputText = turnItemOutputText(item);
   return {
     item,
     output: {
-      output: turnItemOutputText(item),
+      output: outputText === null ? null : homePathDisplay(outputText),
       images: turnItemOutputImages(item),
       environmentId,
       pending: item === wireItem && detail.isPending,
@@ -202,6 +207,7 @@ function ToolCallBody(
     readonly outputSlot?: ReactNode;
   },
 ) {
+  const homePathDisplay = useHomePathDisplay();
   const call = toolCallLines({ command: props.command, args: props.args });
   return (
     <div className={cn("space-y-1.5", monoClassName)}>
@@ -214,7 +220,7 @@ function ToolCallBody(
               {key === "code" && isJavaScriptReplTool(props.toolName) ? (
                 <StructuredValue value={value} language="typescript" />
               ) : (
-                value
+                homePathDisplay(value)
               )}
             </div>
           ))}
@@ -243,6 +249,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
   );
   const item = fetched.item;
   const outputState = fetched.output;
+  const homePathDisplay = useHomePathDisplay();
   return (
     <div className="space-y-2 text-xs" data-v2-item-inspector={item.type}>
       {item.type === "reasoning" && item.text ? (
@@ -282,7 +289,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
         <div className="space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-mono text-muted-foreground">
-              {formatWorkspaceRelativePath(item.fileName, props.workspaceRoot)}
+              {homePathDisplay(formatWorkspaceRelativePath(item.fileName, props.workspaceRoot))}
             </span>
             {item.additions !== undefined || item.deletions !== undefined ? (
               <span>
@@ -313,8 +320,8 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
             <ul className="space-y-1 font-mono text-muted-foreground">
               {item.changes.map((change) => (
                 <li key={JSON.stringify([change.operation, change.oldPath, change.path])}>
-                  {change.operation} {change.oldPath ? `${change.oldPath} → ` : ""}
-                  {formatWorkspaceRelativePath(change.path, props.workspaceRoot)}
+                  {change.operation} {change.oldPath ? `${homePathDisplay(change.oldPath)} → ` : ""}
+                  {homePathDisplay(formatWorkspaceRelativePath(change.path, props.workspaceRoot))}
                   {change.fileType || change.mimeType
                     ? ` (${[change.fileType, change.mimeType].filter(Boolean).join(", ")})`
                     : ""}
@@ -326,7 +333,9 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
       ) : null}
 
       {item.type === "file_search" && item.pattern?.trim() ? (
-        <div className={cn("text-foreground/85", monoClassName)}>{item.pattern}</div>
+        <div className={cn("text-foreground/85", monoClassName)}>
+          {homePathDisplay(item.pattern)}
+        </div>
       ) : null}
 
       {item.type === "web_search" && item.patterns?.length ? (
@@ -338,12 +347,14 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
           {item.results.map((result) => (
             <li key={JSON.stringify(result)}>
               <span className="font-mono text-foreground/80">
-                {formatWorkspaceRelativePath(result.fileName, props.workspaceRoot)}
+                {homePathDisplay(formatWorkspaceRelativePath(result.fileName, props.workspaceRoot))}
                 {result.line === undefined ? "" : `:${result.line}`}
                 {result.column === undefined ? "" : `:${result.column}`}
               </span>
               {result.preview ? (
-                <p className="mt-0.5 whitespace-pre-wrap text-muted-foreground">{result.preview}</p>
+                <p className="mt-0.5 whitespace-pre-wrap text-muted-foreground">
+                  {homePathDisplay(result.preview)}
+                </p>
               ) : null}
             </li>
           ))}

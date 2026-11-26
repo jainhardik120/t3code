@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 
+import { useHomePathDisplay } from "../../hooks/useHomePathDisplay";
 import { cn } from "../../lib/utils";
 import { useQuietThreadVisibleTurnItems } from "../../state/entities";
 import {
@@ -55,6 +56,7 @@ export function ThreadProcessesPanel(props: {
   readonly workspaceRoot?: string | undefined;
 }) {
   const activity = useThreadAgentActivity(props.environmentId, props.threadId);
+  const homePathDisplay = useHomePathDisplay();
   const turnItems = useQuietThreadVisibleTurnItems(
     scopeThreadRef(props.environmentId, props.threadId),
   );
@@ -248,7 +250,7 @@ export function ThreadProcessesPanel(props: {
                         guard ? "text-muted-foreground" : "font-mono text-foreground/85",
                       )}
                     >
-                      {agentProcessLabel(process)}
+                      {homePathDisplay(agentProcessLabel(process))}
                     </span>
                     <span className="truncate text-2xs font-normal leading-4 text-muted-foreground">
                       {showTotal

@@ -41,6 +41,14 @@ exporting a table preserves the TeX.
 The composer keeps TeX source editable, including when rich text is enabled. The Render math
 preference is saved separately on each device.
 
+## Home folder
+
+T3 Code shows the server's home folder as `~` in messages, commands, command output, and the
+processes panel, so sharing your screen does not reveal your username. Copy buttons keep the full
+path. Turn off **Hide home folder** in **Settings → Appearance** to see full
+paths. The setting is saved separately on each device and applies to the web and desktop clients;
+the terminal still shows what the shell prints.
+
 ## Motion
 
 The main sidebar, right panel, and terminal drawer open and close immediately by default. Move the

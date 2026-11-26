@@ -28,6 +28,7 @@ import { type AssistantCitationTarget } from "./AssistantCitationSource";
 import { type MessagesTimelineRow, type WorkGroupScrollAnchor } from "./MessagesTimeline.logic";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import type { TurnItemDetailSource } from "../../state/queries";
+import type { HomePathDisplay } from "../../hooks/useHomePathDisplay";
 import { type HandoffTimelineRun } from "./V2LifecycleRow";
 
 /**
@@ -55,6 +56,8 @@ export interface TimelineRowSharedState {
   routeThreadKey: string;
   threadRef: ScopedThreadRef | null;
   markdownCwd: string | undefined;
+  /** Rewrites home directories as `~` for display. */
+  homePathDisplay: HomePathDisplay;
   resolvedTheme: "light" | "dark";
   workspaceRoot: string | undefined;
   skills: ReadonlyArray<ServerProviderSkill>;

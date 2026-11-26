@@ -156,6 +156,7 @@ export function backgroundWorkNowItem(input: {
   readonly threadId: ThreadId;
   readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
   readonly turnItems: ThreadStructure["turnItems"];
+  readonly homePathDisplay: (text: string) => string;
   readonly stopDisabled: boolean;
   readonly stopping: boolean;
   readonly onStop: () => Promise<void>;
@@ -173,6 +174,7 @@ export function backgroundWorkNowItem(input: {
     const subagent = item?.type === "subagent" ? item : undefined;
     return {
       task,
+      label: input.homePathDisplay(task.label),
       activity: subagent?.progress?.replace(/\s+/gu, " ").trim() || null,
       startedAtMs: item?.startedAt ? DateTime.toEpochMillis(item.startedAt) : null,
       updatedAtMs: subagent ? DateTime.toEpochMillis(subagent.updatedAt) : 0,
@@ -211,7 +213,7 @@ export function backgroundWorkNowItem(input: {
             isCommand(only) && "font-mono in-data-[slot=popover-popup]:whitespace-pre-wrap",
           )}
         >
-          {only.task.label}
+          {only.label}
         </span>
       </>
     ) : (
@@ -220,11 +222,11 @@ export function backgroundWorkNowItem(input: {
     description: only ? (
       only.activity
     ) : newest ? (
-      `${newest.task.label}: ${newest.activity}`
+      `${newest.label}: ${newest.activity}`
     ) : rows.every(isCommand) ? (
-      <span className="font-mono">{rows.map((row) => row.task.label).join(", ")}</span>
+      <span className="font-mono">{rows.map((row) => row.label).join(", ")}</span>
     ) : (
-      rows.map((row) => row.task.label).join(", ")
+      rows.map((row) => row.label).join(", ")
     ),
     actions: (
       <>

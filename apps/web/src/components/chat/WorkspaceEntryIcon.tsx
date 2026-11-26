@@ -2,6 +2,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 
 import { useFileMetadata } from "../../hooks/useFileMetadata";
+import { useHomePathDisplay } from "../../hooks/useHomePathDisplay";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 
 export function WorkspaceEntryIcon(props: {
@@ -28,9 +29,10 @@ export function WorkspaceEntryTooltip(props: {
   cwd?: string | undefined;
 }) {
   const metadata = useFileMetadata(props.environmentId, props.path, props.cwd);
+  const homePathDisplay = useHomePathDisplay();
   return (
     <>
-      {props.label ?? props.path}
+      {props.label ?? homePathDisplay(props.path)}
       {metadata?.byteLength === undefined
         ? null
         : ` · ${formatAttachmentSize(metadata.byteLength)}`}

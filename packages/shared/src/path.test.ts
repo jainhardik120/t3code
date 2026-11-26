@@ -5,6 +5,7 @@ import {
   normalizeProjectPathForComparison,
   normalizeProjectPathForDispatch,
   resolveWorkspaceFilePath,
+  tildifyHomePaths,
 } from "./path.ts";
 
 describe("path helpers", () => {
@@ -49,5 +50,24 @@ describe("workspaceRelativeFilePath", () => {
     ["/repo/project/docs/a/../b.md", "/repo/project", "docs/a/../b.md"],
   ])("relates %s to %s", (path, workspaceRoot, relativePath) => {
     expect(workspaceRelativeFilePath(path, workspaceRoot)).toBe(relativePath);
+  });
+});
+
+describe("tildifyHomePaths", () => {
+  it("replaces a home directory only where it starts a path", () => {
+    const homes = ["/home/al", "C:\\Users\\al"];
+    expect(
+      tildifyHomePaths(
+        "cd /home/al/code && ls /home/al; cat '/home/al/.bashrc' /home/alice/x /mnt/home/al/y",
+        homes,
+      ),
+    ).toBe("cd ~/code && ls ~; cat '~/.bashrc' /home/alice/x /mnt/home/al/y");
+    expect(tildifyHomePaths("C:\\Users\\al\\src and C:/Users/al/src", homes)).toBe(
+      "~\\src and ~/src",
+    );
+    expect(tildifyHomePaths("~/.claude/projects/-home-al-code-app/x -home-alice-y", homes)).toBe(
+      "~/.claude/projects/-~-code-app/x -home-alice-y",
+    );
+    expect(tildifyHomePaths("/home/al/x", [])).toBe("/home/al/x");
   });
 });

@@ -354,6 +354,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["latex tex katex equations formulas markdown"],
   },
   {
+    id: "hide-home-directory",
+    title: "Hide home folder",
+    to: "/settings/appearance",
+    searchTerms: ["username privacy screen share streaming ~ tilde path redact user"],
+  },
+  {
     id: "panel-animations",
     title: "Panel animations",
     to: "/settings/appearance",

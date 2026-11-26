@@ -5,6 +5,7 @@ import {
 import { Suspense, use } from "react";
 
 import { useRenderedAppearance } from "../../hooks/useTheme";
+import { useHomePathDisplay } from "../../hooks/useHomePathDisplay";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { HighlightedTokens } from "./HighlightedTokens";
 
@@ -47,7 +48,7 @@ function HighlightedCommand({ code, theme }: { code: string; theme: "light" | "d
 
 export function ShellCommandBlock({ command }: { command: string }) {
   const resolvedTheme = useRenderedAppearance();
-  const code = withVisibleControlCharacters(command.trim());
+  const code = withVisibleControlCharacters(useHomePathDisplay()(command.trim()));
   if (!code) return null;
   const plain = <PlainWords code={code} />;
   return (
