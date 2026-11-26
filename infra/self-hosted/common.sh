@@ -108,6 +108,31 @@ wait_healthy() {
   return 1
 }
 
+IDLE_POLL_SECONDS="${T3_IDLE_POLL_SECONDS:-10}"
+IDLE_SETTLE_SECONDS="${T3_IDLE_SETTLE_SECONDS:-30}"
+
+# Blocks until no thread has a run, a background task, a busy session, a Bash tool
+# shell, or a detached process, and that has held for IDLE_SETTLE_SECONDS. Idle
+# Claude processes and their MCP servers are fine: the restart only ends warm sessions.
+wait_for_idle_agents() {
+  say "Waiting for agents to go idle (checking every ${IDLE_POLL_SECONDS}s)"
+  local status last="" idle_since=""
+  while true; do
+    if status="$(node "$SCRIPT_DIR/agents-idle.mjs" 2>&1)"; then
+      idle_since="${idle_since:-$SECONDS}"
+      if ((SECONDS - idle_since >= IDLE_SETTLE_SECONDS)); then
+        say "Agents idle for ${IDLE_SETTLE_SECONDS}s"
+        return 0
+      fi
+    else
+      idle_since=""
+    fi
+    [ "$status" = "$last" ] || echo "$(date +%H:%M:%S) $status"
+    last="$status"
+    sleep "$IDLE_POLL_SECONDS"
+  done
+}
+
 # activate <release-dir> — swap, restart, health check, roll back on failure.
 activate() {
   local target="$1"

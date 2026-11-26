@@ -6,6 +6,7 @@
 #   ./infra/self-hosted/release.sh --no-restart # build + package only
 #   ./infra/self-hosted/release.sh --follow     # tail the newest release unit
 #   ./infra/self-hosted/release.sh --activate <dir>   # activate an existing release
+#   ./infra/self-hosted/release.sh --when-idle  # build now, restart once agents go quiet
 #
 # The default run is a transient systemd user unit, so restarting the service
 # cannot kill the deploy that is driving it. See common.sh.
@@ -18,6 +19,7 @@ SELF="$SCRIPT_DIR/release.sh"
 FOREGROUND=0
 RESTART=1
 INLINE=0
+WHEN_IDLE=0
 STAMP=""
 ACTIVATE_DIR=""
 
@@ -25,6 +27,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --foreground | -f) FOREGROUND=1 ;;
     --no-restart) RESTART=0 ;;
+    --when-idle) WHEN_IDLE=1 ;;
     --activate) ACTIVATE_DIR="${2:?--activate needs a release directory}"; shift ;;
     --follow)
       unit="$(systemctl --user list-units --all --plain --no-legend 't3code-release-*' |
@@ -42,10 +45,13 @@ done
 if [ -n "$ACTIVATE_DIR" ]; then
   ACTIVATE_DIR="$(readlink -f "$ACTIVATE_DIR")"
   if [ "$FOREGROUND" -eq 1 ] || [ "$INLINE" -eq 1 ]; then
+    [ "$WHEN_IDLE" -eq 0 ] || wait_for_idle_agents
     activate "$ACTIVATE_DIR"
     prune_releases
   else
-    detach "t3code-release-$(date +%Y%m%d-%H%M%S)" "$SELF" --inline --activate "$ACTIVATE_DIR"
+    args=(--inline --activate "$ACTIVATE_DIR")
+    [ "$WHEN_IDLE" -eq 1 ] && args+=(--when-idle)
+    detach "t3code-release-$(date +%Y%m%d-%H%M%S)" "$SELF" "${args[@]}"
   fi
   exit 0
 fi
@@ -67,6 +73,7 @@ release_dir="$RELEASES_DIR/$STAMP-$sha"
 if [ "$INLINE" -eq 0 ] && [ "$FOREGROUND" -eq 0 ]; then
   args=(--inline --stamp "$STAMP")
   [ "$RESTART" -eq 0 ] && args+=(--no-restart)
+  [ "$WHEN_IDLE" -eq 1 ] && args+=(--when-idle)
   echo "Releasing $branch @ $sha -> $(basename "$release_dir")"
   detach "t3code-release-$STAMP" "$SELF" "${args[@]}"
   exit 0
@@ -145,6 +152,7 @@ if [ "$RESTART" -eq 0 ]; then
   exit 0
 fi
 
+[ "$WHEN_IDLE" -eq 0 ] || wait_for_idle_agents
 activate "$release_dir"
 prune_releases
 

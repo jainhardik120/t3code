@@ -167,6 +167,17 @@ Other flags:
 | `--no-restart`     | build and package, leave the service alone                       |
 | `--activate <dir>` | skip the build, just point `current` at an existing release      |
 | `--follow`         | tail the newest release unit's journal                           |
+| `--when-idle`      | before restarting, wait until agents are idle (see below)        |
+
+`--when-idle` works with a build or with `--activate <dir>`. The release unit polls
+`GET /api/orchestration/activity` every 10 s (`T3_IDLE_POLL_SECONDS`) and restarts
+once, for 30 s (`T3_IDLE_SETTLE_SECONDS`), no thread has a run, a question for
+you, a background task, a busy session, a Bash tool shell, or a detached process.
+Warm Claude sessions and their MCP servers do not count; the restart just ends
+them early. It authenticates with `T3_ACTIVITY_TOKEN`, `T3_ACTIVITY_TOKEN_FILE`,
+or the GNOME panel's `~/.config/t3mon/config.json`, and waits with no time limit.
+`node infra/self-hosted/agents-idle.mjs` prints what it is waiting on. Terminals
+opened in T3 are not checked and close on restart.
 
 ### Never run `pnpm --filter t3 build`
 
@@ -218,7 +229,7 @@ The `current` symlink is never touched, so the live server keeps serving the
 release it was already on. When the preview looks right, `release.sh` promotes
 the same build for real.
 
-Note it is a *second* server against the same machine: both scan the same
+Note it is a _second_ server against the same machine: both scan the same
 provider transcript directories for usage, and both can drive agents in
 `~/code`. Don't run turns in both at once on the same worktree.
 
