@@ -33,11 +33,13 @@ export function shouldShowFileExplorer(input: {
   readonly relativePath: string | null;
   readonly explorerOpen: boolean;
   readonly attachmentOpen: boolean;
+  /** The host folder a host file's tree shows; null when it has none. */
+  readonly hostExplorerRoot: string | null;
 }): boolean {
-  if (input.attachmentOpen || (input.relativePath && isHostPath(input.relativePath))) {
-    return false;
-  }
-  return input.explorerOpen || input.relativePath === null;
+  if (input.attachmentOpen) return false;
+  if (input.relativePath === null) return true;
+  if (isHostPath(input.relativePath) && input.hostExplorerRoot === null) return false;
+  return input.explorerOpen;
 }
 
 export function setMarkdownTaskChecked(

@@ -56,6 +56,28 @@ export function trailChildOf(folder: string, trail: string): string | null {
   return index < 0 ? null : (fileBreadcrumbs("", trail)[index + 1]?.label ?? null);
 }
 
+/** `path` below `folder` as a `/`-separated relative path, or null when it is not inside. */
+export function hostPathWithin(folder: string, path: string): string | null {
+  const folderCrumbs = fileBreadcrumbs("", folder);
+  const pathCrumbs = fileBreadcrumbs("", path);
+  if (pathCrumbs.length <= folderCrumbs.length) return null;
+  if (folderCrumbs.some((crumb, index) => crumb.path !== pathCrumbs[index]?.path)) return null;
+  return pathCrumbs
+    .slice(folderCrumbs.length)
+    .map((crumb) => crumb.label)
+    .join("/");
+}
+
+/** The folder a host file's tree shows: the one it was opened from while that still holds it, else its parent. */
+export function hostFileExplorerRoot(
+  path: string,
+  explorerRoot: string | undefined,
+): string | null {
+  if (explorerRoot !== undefined && hostPathWithin(explorerRoot, path) !== null)
+    return explorerRoot;
+  return fileBreadcrumbs("", path).at(-2)?.path ?? null;
+}
+
 export function joinHostPath(folder: string, relativePath: string): string {
   const separator = isWindowsAbsolutePath(folder) ? "\\" : "/";
   const base = folder.endsWith(separator) ? folder : `${folder}${separator}`;

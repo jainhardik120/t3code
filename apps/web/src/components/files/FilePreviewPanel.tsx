@@ -86,7 +86,13 @@ import { PreviewImage } from "./PreviewImage";
 import FileBrowserPanel from "./FileBrowserPanel";
 import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
-import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
+import {
+  breadcrumbPathOf,
+  hostFileExplorerRoot,
+  hostPathWithin,
+  retainedBreadcrumbTrail,
+  trailChildOf,
+} from "./filePath";
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
 import {
   type FileCommentAnnotationEntry,
@@ -143,10 +149,11 @@ interface FilePreviewPanelProps {
   openInShortcutEnabled: boolean;
   revealLine: number | null;
   revealRequestId: number;
-  onOpenFile: (relativePath: string) => void;
+  onOpenFile: (relativePath: string, explorerRoot?: string) => void;
   onNavigateFolder: (relativePath: string, folderTrail: string, keepSource: boolean) => void;
   /** Retained descendant breadcrumb path after navigating up; see navigateFolder. */
   folderTrail: string | undefined;
+  explorerRoot?: string;
   onPendingChange: (relativePath: string, pending: boolean) => void;
   selectedFilePending: boolean;
   workspaceMutationId: string | null;
@@ -1001,6 +1008,7 @@ export default function FilePreviewPanel({
   onOpenFile,
   onNavigateFolder,
   folderTrail,
+  explorerRoot,
   onPendingChange,
   selectedFilePending,
   workspaceMutationId,
@@ -1060,19 +1068,25 @@ export default function FilePreviewPanel({
     attachment === undefined &&
     (file.isNotFile || (folderTrail !== undefined && file.data === null && file.error === null));
   const hostFolderPath = isFolder && isHostFile ? relativePath : null;
+  // Everything preview-related keys off previewPath; a folder has no preview.
+  const previewPath = isFolder ? null : relativePath;
+  const hostExplorerRoot =
+    hostFolderPath ??
+    (attachment === undefined && previewPath !== null && isHostPath(previewPath)
+      ? hostFileExplorerRoot(previewPath, explorerRoot)
+      : null);
   // A chat-linked folder reads as a file until its read settles, and revealing a
   // folder selects it in its parent instead of opening it, so reveal waits.
   const revealsInFileManager =
     !isFolder &&
     (file.data !== null || file.error !== null) &&
     serverConfig?.shellRevealInFileManager === true;
-  // Everything preview-related keys off previewPath; a folder has no preview.
-  const previewPath = isFolder ? null : relativePath;
   const [explorerOpen, setExplorerOpen] = useState(initialExplorerOpen);
   const showExplorer = shouldShowFileExplorer({
     relativePath: previewPath,
     explorerOpen,
     attachmentOpen: attachment !== undefined,
+    hostExplorerRoot,
   });
   const [renderMarkdownPreferred, setRenderMarkdownPreferred] = useLocalStorage(
     RENDER_MARKDOWN_STORAGE_KEY,
@@ -1316,7 +1330,7 @@ export default function FilePreviewPanel({
               <Globe2 className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
-          {!isHostFile && previewPath !== null ? (
+          {previewPath !== null && (!isHostFile || hostExplorerRoot !== null) ? (
             <FileSurfaceAction
               label={explorerOpen ? "Hide file explorer" : "Show file explorer"}
               pressed={explorerOpen}
@@ -1528,18 +1542,26 @@ export default function FilePreviewPanel({
         {showExplorer ? (
           <FileExplorerPane resizable={Boolean(previewPath)}>
             <FileBrowserPanel
-              key={`${environmentId}:${hostFolderPath ?? cwd}`}
+              key={`${environmentId}:${hostExplorerRoot ?? cwd}`}
               environmentId={environmentId}
-              cwd={hostFolderPath ?? cwd}
-              projectName={hostFolderPath ?? projectName}
-              hostFolder={hostFolderPath !== null}
+              cwd={hostExplorerRoot ?? cwd}
+              projectName={hostExplorerRoot ?? projectName}
+              hostFolder={hostExplorerRoot !== null}
               selectedPath={
-                hostFolderPath === null
+                hostExplorerRoot === null
                   ? relativePath
-                  : trailChildOf(hostFolderPath, breadcrumbTrail ?? hostFolderPath)
+                  : hostFolderPath !== null
+                    ? trailChildOf(hostFolderPath, breadcrumbTrail ?? hostFolderPath)
+                    : previewPath !== null
+                      ? hostPathWithin(hostExplorerRoot, previewPath)
+                      : null
               }
               selectedPathRevealId={revealRequestId}
-              onOpenFile={onOpenFile}
+              onOpenFile={
+                hostExplorerRoot === null
+                  ? onOpenFile
+                  : (path) => onOpenFile(path, hostExplorerRoot)
+              }
               workspaceMutationId={workspaceMutationId}
               {...(previewPath && !isMedia && !isPdf
                 ? {

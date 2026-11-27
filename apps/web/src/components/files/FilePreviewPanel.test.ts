@@ -106,9 +106,31 @@ describe("resolveFilePreviewPath", () => {
     expect(relativePath).toBe(expected);
     if (expected === null) {
       expect(
-        shouldShowFileExplorer({ relativePath, explorerOpen: false, attachmentOpen: false }),
+        shouldShowFileExplorer({
+          relativePath,
+          explorerOpen: false,
+          attachmentOpen: false,
+          hostExplorerRoot: null,
+        }),
       ).toBe(true);
     }
+  });
+});
+
+describe("shouldShowFileExplorer", () => {
+  it.each([
+    ["/tmp/a.md", "/tmp", true],
+    ["/a.md", null, false],
+    ["src/a.ts", null, true],
+  ])("shows the tree beside %s when it has one", (relativePath, hostExplorerRoot, expected) => {
+    expect(
+      shouldShowFileExplorer({
+        relativePath,
+        explorerOpen: true,
+        attachmentOpen: false,
+        hostExplorerRoot,
+      }),
+    ).toBe(expected);
   });
 });
 

@@ -787,6 +787,35 @@ describe("rightPanelStore", () => {
     });
   });
 
+  it("turns a host folder tab into the file opened from its tree, keeping that root", () => {
+    const store = useRightPanelStore.getState();
+    const state = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    store.openFile(refA, "/home/me/.claude/projects/-repo/memory");
+    store.openFile(refA, "README.md");
+
+    store.openFile(
+      refA,
+      "/home/me/.claude/projects/-repo/memory/notes/a.md",
+      undefined,
+      "/home/me/.claude/projects/-repo/memory",
+    );
+    expect(state().activeSurfaceId).toBe("file:/home/me/.claude/projects/-repo/memory/notes/a.md");
+    expect(state().surfaces).toEqual([
+      expect.objectContaining({
+        id: "file:/home/me/.claude/projects/-repo/memory/notes/a.md",
+        explorerRoot: "/home/me/.claude/projects/-repo/memory",
+      }),
+      expect.objectContaining({ id: "file:README.md" }),
+    ]);
+
+    store.openFile(refA, "/home/me/.claude/projects/-repo/memory/notes/a.md", 3);
+    expect(state().surfaces[0]).toMatchObject({
+      explorerRoot: "/home/me/.claude/projects/-repo/memory",
+      revealLine: 3,
+    });
+  });
+
   it("switches to a tab that already shows the folder instead of replacing it", () => {
     const store = useRightPanelStore.getState();
     store.openFile(refA, "apps");

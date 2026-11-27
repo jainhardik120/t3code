@@ -62,6 +62,8 @@ export type RightPanelSurface =
       attachment?: ChatFileAttachment;
       /** Deepest workspace path retained for navigating back down after moving up. */
       folderTrail?: string;
+      /** Host folder whose tree stays beside a host file opened from it. */
+      explorerRoot?: string;
     }
   | {
       id: `pull-request:${string}`;
@@ -129,7 +131,12 @@ interface RightPanelStoreState {
   openDevice: (ref: ScopedThreadRef, target: DeviceTabTarget, automatic?: boolean) => void;
   renameDevice: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
   openBrowser: (ref: ScopedThreadRef, tabId: string | null) => void;
-  openFile: (ref: ScopedThreadRef, relativePath: string, line?: number) => void;
+  openFile: (
+    ref: ScopedThreadRef,
+    relativePath: string,
+    line?: number,
+    explorerRoot?: string,
+  ) => void;
   /** Moves in place; "" opens the root explorer. folderTrail keeps the return path; keepSource opens beside the source. */
   navigateFolder: (
     ref: ScopedThreadRef,
@@ -491,6 +498,14 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                       const { folderTrail: _invalid, ...rest } = surface;
                       surface = rest;
                     }
+                    if (
+                      surface.kind === "file" &&
+                      "explorerRoot" in surface &&
+                      typeof surface.explorerRoot !== "string"
+                    ) {
+                      const { explorerRoot: _invalid, ...rest } = surface;
+                      surface = rest;
+                    }
                     if (surface.kind === "file") {
                       const revealLine =
                         typeof surface.revealLine === "number" &&
@@ -774,7 +789,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
           }));
         }),
-      openFile: (ref, requestedPath, line) =>
+      openFile: (ref, requestedPath, line, explorerRoot) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             if (requestedPath === ".") {
@@ -784,19 +799,28 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             const relativePath = /^[A-Za-z]:\/+$/.test(requestedPath)
               ? requestedPath
               : requestedPath.replace(/\/+$/, "") || requestedPath;
+            // The folder tab a host file was opened from becomes that file's tab, as the workspace explorer does.
+            const sourceFolderId = explorerRoot === undefined ? null : `file:${explorerRoot}`;
+            const sourceFolderIndex = current.surfaces
+              .filter((surface) => surface.kind !== "files")
+              .findIndex((surface) => surface.id === sourceFolderId);
             const withoutStandaloneExplorer = current.surfaces.filter(
-              (surface) => surface.kind !== "files",
+              (surface) => surface.kind !== "files" && surface.id !== sourceFolderId,
             );
             const surfaceId = `file:${relativePath}` as const;
             const existing = withoutStandaloneExplorer.find(
               (surface): surface is Extract<RightPanelSurface, { kind: "file" }> =>
                 surface.id === surfaceId && surface.kind === "file",
             );
-            const surface = fileSurface(
-              relativePath,
-              normalizeRevealLine(line),
-              (existing?.revealRequestId ?? 0) + 1,
-            );
+            const root = explorerRoot ?? existing?.explorerRoot;
+            const surface = {
+              ...fileSurface(
+                relativePath,
+                normalizeRevealLine(line),
+                (existing?.revealRequestId ?? 0) + 1,
+              ),
+              ...(root === undefined ? {} : { explorerRoot: root }),
+            };
             return {
               ...current,
               isOpen: true,
@@ -805,7 +829,9 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                 ? withoutStandaloneExplorer.map((entry) =>
                     entry.id === surface.id ? surface : entry,
                   )
-                : [...withoutStandaloneExplorer, surface],
+                : sourceFolderIndex >= 0
+                  ? withoutStandaloneExplorer.toSpliced(sourceFolderIndex, 0, surface)
+                  : [...withoutStandaloneExplorer, surface],
             };
           }),
         ),

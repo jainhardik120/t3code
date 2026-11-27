@@ -24,6 +24,7 @@ import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 import { ThreadServersPanel } from "./ThreadServersPanel";
 import { ThreadProcessesPanel } from "./ThreadProcessesPanel";
+import { ThreadMemoryRow } from "./ThreadMemoryRow";
 import {
   ThreadDetailsContext,
   ThreadDetailsUsage,
@@ -62,6 +63,8 @@ interface ThreadDetailsPanelProps extends Pick<
   showOpenInPicker: boolean;
   openInShortcutEnabled: boolean;
   gitCwd: string | null;
+  /** The project's own root, which worktrees share. */
+  projectRoot: string | null;
   isGitRepo: boolean;
   envLocked: boolean;
   availableEnvironments: readonly EnvironmentOption[];
@@ -153,6 +156,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         const show = {
           environment: density === "full" && visible.environment,
           openIn: density !== "essential" && visible.openIn && props.showOpenInPicker,
+          memory: density !== "essential" && visible.memory && props.projectRoot !== null,
           scripts: visible.scripts && props.activeProjectScripts !== undefined,
           branch: props.gitCwd !== null && props.isGitRepo && visible.branch,
           git:
@@ -163,7 +167,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         return (
           <>
             <div className="group/details-items">
-              {show.environment || show.openIn || show.scripts ? (
+              {show.environment || show.openIn || show.memory || show.scripts ? (
                 <ThreadDetailsSection
                   headingId="thread-details-workspace-heading"
                   title="Workspace"
@@ -193,6 +197,14 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                         openInCwd={props.gitCwd}
                         enableShortcut={props.openInShortcutEnabled}
                         displayMode="panel"
+                      />
+                    ) : null}
+
+                    {show.memory && props.projectRoot !== null ? (
+                      <ThreadMemoryRow
+                        environmentId={props.environmentId}
+                        threadId={props.threadId}
+                        projectRoot={props.projectRoot}
                       />
                     ) : null}
 

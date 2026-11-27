@@ -10,6 +10,7 @@ export const THREAD_DETAILS_ITEMS = [
   { id: "changes", label: "Changes", defaultVisible: true },
   { id: "servers", label: "Servers", defaultVisible: true },
   { id: "processes", label: "Agent processes", defaultVisible: true },
+  { id: "memory", label: "Claude memory", defaultVisible: true },
   { id: "automations", label: "Automations", defaultVisible: true },
   { id: "lineage", label: "Lineage", defaultVisible: true },
   { id: "sideChats", label: "Side chats", defaultVisible: true },
