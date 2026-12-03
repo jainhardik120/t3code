@@ -55,6 +55,7 @@ import {
   ArrowLeftIcon,
   BugIcon,
   ChartNoAxesColumnIcon,
+  EthernetPortIcon,
   CheckIcon,
   ChevronRightIcon,
   CornerLeftUpIcon,
@@ -1563,6 +1564,17 @@ function OpenCommandPaletteDialog(props: {
     shortcutCommand: "usage.open",
     run: async () => {
       await navigate({ to: "/usage" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:ports",
+    searchTerms: ["ports", "port forwarding", "forward", "localhost", "tunnel", "dev server"],
+    title: "Open ports",
+    icon: <EthernetPortIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/ports" });
     },
   });
 

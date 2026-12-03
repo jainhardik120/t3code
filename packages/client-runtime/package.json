@@ -391,6 +391,14 @@
       "types": "./src/work-log/userInput.ts",
       "default": "./src/work-log/userInput.ts"
     },
+    "./command-details": {
+      "types": "./src/commandDetails.ts",
+      "default": "./src/commandDetails.ts"
+    },
+    "./agent-processes": {
+      "types": "./src/agentProcesses.ts",
+      "default": "./src/agentProcesses.ts"
+    },
     "./work-log/item-detail": {
       "types": "./src/work-log/itemDetail.ts",
       "default": "./src/work-log/itemDetail.ts"

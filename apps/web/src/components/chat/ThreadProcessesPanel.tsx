@@ -34,8 +34,8 @@ import {
   formatActivityCpu,
   formatSessionRelease,
   isAgentGuardProcess,
-  useThreadAgentActivity,
-} from "../../state/agentActivity";
+} from "@t3tools/client-runtime/agent-processes";
+import { useThreadAgentActivity } from "../../state/agentActivity";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { stackedThreadToast, toastManager } from "../ui/toast";

@@ -271,6 +271,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
         ),
         serverPage("SettingsEnvironmentSourceControl", "arrow.triangle.branch", "Source control"),
         serverPage("SettingsWorktrees", "square.on.square", "Worktrees"),
+        serverPage("SettingsPorts", "globe", "Ports"),
       ],
     },
     {

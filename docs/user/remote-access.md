@@ -276,6 +276,25 @@ starts the T3 Code server, such as
 [`service.env`](./background-service.md#configure-the-service-environment) for
 the background service, and restart it. Script preview URLs still appear.
 
+### Forward ports
+
+Forwarding serves a dev server from the host at its own address, so you can use it at full
+speed from a phone or another computer without SSH tunnels. The dev server still sees
+`localhost`, and requests the page makes to other `localhost` ports go to the host too, as long
+as those ports are forwarded.
+
+Route a wildcard hostname to the T3 server, such as `*.example.com` in your tunnel or reverse
+proxy. Then open **Ports** from the sidebar, the command palette, or a server's forward button
+in thread details. Enter the address pattern once with `{port}` where the port goes, such as
+`https://{port}-t3.example.com`.
+Turn on the ports you want, or type a port or a `localhost` URL into the address bar. A pasted
+sign-in callback such as `http://localhost:3000/api/auth/callback?code=…` opens on the host
+and finishes the sign-in. On mobile, use **Settings → Ports**.
+
+Forwarded ports load only inside T3 Code. Opening the address directly in a browser
+tab is refused. Pages that open sign-in pop-ups to other sites still work, but the
+page's own new tabs open in place.
+
 ### Browser host setup
 
 macOS, Windows, and Linux desktops run the browser as is. Some Linux hosts need

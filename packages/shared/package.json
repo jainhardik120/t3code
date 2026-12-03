@@ -295,6 +295,10 @@
       "types": "./src/relayTracing.ts",
       "import": "./src/relayTracing.ts"
     },
+    "./portForward": {
+      "types": "./src/portForward.ts",
+      "import": "./src/portForward.ts"
+    },
     "./preview": {
       "types": "./src/preview.ts",
       "import": "./src/preview.ts"

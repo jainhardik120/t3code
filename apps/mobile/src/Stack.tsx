@@ -59,6 +59,8 @@ import {
 import { ReviewCommentComposerSheet } from "./features/review/ReviewCommentComposerSheet";
 import { ReviewSheet } from "./features/review/ReviewSheet";
 import { ThreadTerminalRouteScreen } from "./features/terminal/ThreadTerminalRouteScreen";
+import { ThreadProcessesRouteScreen } from "./features/threads/ThreadProcessesRouteScreen";
+import { ThreadCommandDetailsRouteScreen } from "./features/threads/ThreadCommandDetailsRouteScreen";
 import { DevicePreviewRouteScreen } from "./features/devices/DevicePreviewRouteScreen";
 import { BrowserPreviewRouteScreen } from "./features/browser/BrowserPreviewRouteScreen";
 import { GitBranchesSheet } from "./features/threads/git/GitBranchesSheet";
@@ -127,6 +129,7 @@ import { SettingsProjectGroupingRouteScreen } from "./features/settings/Settings
 import { SettingsProjectOverviewRouteScreen } from "./features/settings/SettingsProjectOverviewRouteScreen";
 import { UsageLimitAccountScreen } from "./features/usage/UsageLimitsPooled";
 import { UsageRouteScreen } from "./features/usage/UsageRouteScreen";
+import { PortsRouteScreen } from "./features/ports/PortsRouteScreen";
 import { SettingsAboutRouteScreen } from "./features/settings/SettingsAboutRouteScreen";
 import { SettingsNotificationsRouteScreen } from "./features/settings/SettingsNotificationsRouteScreen";
 import { SettingsRouteScreen } from "./features/settings/SettingsRouteScreen";
@@ -452,6 +455,14 @@ const SETTINGS_SCREENS = {
     options: {
       ...SETTINGS_PAGE_OPTIONS,
       title: "License notice",
+    },
+  }),
+  SettingsPorts: createNativeStackScreen({
+    screen: PortsRouteScreen,
+    linking: "settings/ports",
+    options: {
+      ...SETTINGS_PAGE_OPTIONS,
+      title: "Ports",
     },
   }),
   SettingsUsage: createNativeStackScreen({
@@ -797,6 +808,16 @@ const RootStackConfig = createWorkspaceStackNavigator({
           ? { presentation: "card" as const }
           : THREAD_SETTINGS_SHEET_OPTIONS),
       },
+    }),
+    ThreadProcesses: createNativeStackScreen({
+      screen: ThreadProcessesRouteScreen,
+      linking: `${THREAD_LINKING_PREFIX}/processes`,
+      options: SOLID_HEADER_OPTIONS,
+    }),
+    ThreadCommandDetails: createNativeStackScreen({
+      screen: ThreadCommandDetailsRouteScreen,
+      linking: `${THREAD_LINKING_PREFIX}/commands/:itemId`,
+      options: SOLID_HEADER_OPTIONS,
     }),
     ThreadTerminal: createNativeStackScreen({
       screen: ThreadTerminalRouteScreen,

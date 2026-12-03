@@ -1,7 +1,11 @@
 import type { AgentActivityProcess } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { agentShellCommand, buildAgentProcessTree, findCommandProcessNode } from "./agentActivity";
+import {
+  agentShellCommand,
+  buildAgentProcessTree,
+  findCommandProcessNode,
+} from "./agentProcesses.ts";
 
 function proc(pid: number, ppid: number, command: string, residentBytes = 1): AgentActivityProcess {
   return {

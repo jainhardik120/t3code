@@ -1,4 +1,7 @@
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useMemo } from "react";
+
+import { useThreadAgentActivitySummary } from "../../state/agentActivity";
 import { AppBar } from "../../components/ui/AppBar";
 import { ScreenHeaderButton } from "../../components/ui/ScreenHeaderButton";
 import type { AppBarAction } from "../../components/ui/AppBar.types";
@@ -17,6 +20,10 @@ export function ThreadHeader(
     readonly onToggleInspector: () => void;
     readonly onOpenGitInspector: () => void;
     readonly onOpenFilesInspector: () => void;
+    /** Absent for drafts, which have no agent yet. */
+    readonly onOpenProcesses?: () => void;
+    readonly environmentId?: EnvironmentId;
+    readonly threadId?: ThreadId;
   },
 ) {
   const goBack = useWorkspaceBackNavigation("threads");
@@ -24,6 +31,13 @@ export function ThreadHeader(
     useAdaptiveWorkspaceLayout();
   const { onOpenTerminal, onMergeBack } = props.gitControls;
   const native = useThreadHeaderOptions(props);
+  const activity = useThreadAgentActivitySummary(
+    props.environmentId ?? null,
+    props.threadId ?? null,
+  );
+  const subtitle = activity
+    ? [props.subtitle, activity.label].filter(Boolean).join(" · ")
+    : props.subtitle;
   const androidHeaderActions = useMemo<ReadonlyArray<AppBarAction>>(() => {
     const actions: AppBarAction[] = [];
     if (props.onReturnToThread) {
@@ -47,6 +61,13 @@ export function ThreadHeader(
         accessibilityLabel: "Open terminal",
         icon: "terminal",
         onPress: () => onOpenTerminal(null),
+      });
+    }
+    if (props.onOpenProcesses) {
+      actions.push({
+        accessibilityLabel: "Agent processes",
+        icon: "cpu",
+        onPress: props.onOpenProcesses,
       });
     }
     actions.push({
@@ -74,13 +95,14 @@ export function ThreadHeader(
     props.hasThreadCwd,
     props.hasWorkspaceRoot,
     props.gitControls.canOpenTerminal,
+    props.onOpenProcesses,
   ]);
 
   return (
     <>
       <AppBar
         title={props.title}
-        subtitle={props.subtitle}
+        subtitle={subtitle}
         sidebar={native.sidebar}
         options={native.options}
         optionsVersion={native.optionsVersion}

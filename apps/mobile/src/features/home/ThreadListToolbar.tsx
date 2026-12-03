@@ -18,6 +18,11 @@ import { useHardwareKeyboardCommand } from "../keyboard/hardwareKeyboardCommands
 import { WorkspaceListToolbarRow } from "../workspace/WorkspaceListToolbarRow";
 import { useWorkspaceConnectionState } from "../../state/workspace";
 import { useToolbarLayout } from "../../components/ui/useToolbarLayout";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { AppText as Text } from "../../components/ui/AppText";
+import { useEnvironmentHostUsage } from "../../state/agentActivity";
+import { useEnvironments } from "../../state/environments";
 
 export function ThreadListToolbar(props: {
   readonly searchQuery: string;
@@ -116,6 +121,44 @@ export function ThreadListToolbar(props: {
         onOpenEnvironments={props.onOpenEnvironments}
         filter={filterButton}
       />
+      {searching ? null : <ServerUsageLines />}
+    </View>
+  );
+}
+
+/** Whole-machine CPU and memory per connected server, so a busy host shows before threads slow. */
+function ServerUsageLines() {
+  const { environments } = useEnvironments();
+  const connected = environments.filter((environment) => environment.serverConfig != null);
+  if (connected.length === 0) return null;
+  return (
+    <View className="gap-0.5 px-3 pb-1">
+      {connected.map((environment) => (
+        <ServerUsageLine
+          key={environment.environmentId}
+          environmentId={environment.environmentId}
+          label={connected.length > 1 ? environment.label : null}
+        />
+      ))}
+    </View>
+  );
+}
+
+function ServerUsageLine(props: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string | null;
+}) {
+  const usage = useEnvironmentHostUsage(props.environmentId);
+  if (usage === null) return null;
+  return (
+    <View className="flex-row items-start gap-1.5">
+      <View className="pt-0.5">
+        <SymbolView name="cpu" size={11} tintColorClassName="accent-icon-muted" />
+      </View>
+      <Text numberOfLines={2} className="font-mono text-xs tabular-nums text-foreground-muted">
+        {props.label ? `${props.label} · ` : ""}
+        {usage}
+      </Text>
     </View>
   );
 }

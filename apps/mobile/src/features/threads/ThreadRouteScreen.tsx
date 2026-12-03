@@ -1023,6 +1023,14 @@ function ThreadRouteContent(
                 onOpenGitInspector={handleOpenGitInspector}
                 onOpenFilesInspector={handleOpenFilesInspector}
                 onReturnToThread={props.onReturnToThread}
+                environmentId={selectedThread.environmentId}
+                threadId={selectedThread.id}
+                onOpenProcesses={() =>
+                  void navigation.navigate("ThreadProcesses", {
+                    environmentId: String(selectedThread.environmentId),
+                    threadId: String(selectedThread.id),
+                  })
+                }
               />
             )
           }

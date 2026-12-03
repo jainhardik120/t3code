@@ -25,7 +25,12 @@ import {
   formatWorkingDurationLabel,
   resolveThreadWorkingStartedAt,
 } from "@t3tools/client-runtime/state/models";
-import { AuthOrchestrationOperateScope, type EnvironmentMachineKind } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type EnvironmentMachineKind,
+  type ThreadId,
+} from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
@@ -33,6 +38,7 @@ import type { MenuAction } from "@react-native-menu/menu";
 import { memo, useCallback, useMemo, useState, type ComponentProps } from "react";
 import { Platform, Pressable, useWindowDimensions, View } from "react-native";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
+import { useThreadAgentActivitySummary } from "../../state/agentActivity";
 
 import type { ThreadListProvider } from "../../state/thread-list-environments";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
@@ -575,6 +581,23 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
     </>
   );
 });
+
+/** Memory and CPU of the thread's agent processes; hidden while none run. */
+function ThreadRowActivity(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly className: string;
+  readonly iconTintClassName: string;
+}) {
+  const summary = useThreadAgentActivitySummary(props.environmentId, props.threadId);
+  if (summary === null) return null;
+  return (
+    <View className={cn("flex-row items-center gap-1", summary.warm && "opacity-70")}>
+      <SymbolView name="cpu" size={11} tintColorClassName={props.iconTintClassName} />
+      <Text className={cn("font-mono text-xs tabular-nums", props.className)}>{summary.label}</Text>
+    </View>
+  );
+}
 
 export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly thread: EnvironmentThreadShell;
@@ -1231,6 +1254,20 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         ) : (
           <View className="flex-1" />
         )}
+        <ThreadRowActivity
+          environmentId={thread.environmentId}
+          threadId={thread.id}
+          className={
+            selected
+              ? selectedThreadRowColors.mutedForegroundClassName
+              : rowAppearance.tertiaryForegroundClassName
+          }
+          iconTintClassName={
+            selected
+              ? selectedThreadRowColors.mutedIconTintClassName
+              : rowAppearance.tertiaryIconTintClassName
+          }
+        />
         {pr ? (
           <Pressable
             // Padding cancelled by negative margin grows the touch target into

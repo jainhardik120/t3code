@@ -176,7 +176,8 @@ const browserSetupCommand = Command.make("setup", { baseDir: baseDirFlag }).pipe
                 }),
             ),
           );
-        yield* runStep("load the AppArmor profile", "apparmor_parser", [
+        // The suggested `sudo env "PATH=$PATH"` keeps the user's PATH, which usually lacks sbin.
+        yield* runStep("load the AppArmor profile", "/usr/sbin/apparmor_parser", [
           "-r",
           PreviewBrowserHost.APPARMOR_PROFILE_PATH,
         ]);

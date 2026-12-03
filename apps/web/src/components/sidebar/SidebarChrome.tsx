@@ -1,4 +1,14 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChartNoAxesColumnIcon,
+  EthernetPortIcon,
+  ServerIcon,
+  SettingsIcon,
+} from "lucide-react";
+
+import { useEnvironmentHostUsage } from "../../state/agentActivity";
+import { usePrimaryEnvironmentId } from "../../state/environments";
 import type { ReactNode } from "react";
 import { memo } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
@@ -250,6 +260,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     void navigate({ to: "/usage" });
   };
 
+  const handlePortsClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/ports" });
+  };
+
   const handleBackClick = () => {
     closeMobileSidebar();
     void navigateToMainApp();
@@ -283,6 +298,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             label="Usage"
             onClick={handleUsageClick}
           />
+          <SidebarUtilityItem
+            icon={<EthernetPortIcon />}
+            label="Ports"
+            onClick={handlePortsClick}
+          />
         </>
       )}
       <SidebarThreadUndoNotice />
@@ -291,11 +311,28 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   );
 });
 
+/** Whole-machine load of this server, so a busy host is visible before threads slow down. */
+function SidebarServerUsage() {
+  const usage = useEnvironmentHostUsage(usePrimaryEnvironmentId());
+  if (usage === null) return null;
+  const [load, memory] = usage.split("\n");
+  return (
+    <div className="flex items-start gap-1.5 px-2 font-mono text-2xs tabular-nums text-muted-foreground">
+      <ServerIcon aria-hidden className="mt-px size-3 shrink-0" />
+      <div className="min-w-0">
+        <p className="truncate">{load}</p>
+        <p className="truncate">{memory}</p>
+      </div>
+    </div>
+  );
+}
+
 export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
   return (
     <SidebarFooter>
       <SidebarProviderUpdatePill />
       <SidebarUpdateArchitectureWarning />
+      <SidebarServerUsage />
       <SidebarUtilityMenu />
     </SidebarFooter>
   );

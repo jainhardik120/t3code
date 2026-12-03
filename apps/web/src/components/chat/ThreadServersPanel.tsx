@@ -10,7 +10,8 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { GlobeIcon, LoaderCircleIcon, SquareIcon } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
+import { EthernetPortIcon, GlobeIcon, LoaderCircleIcon, SquareIcon } from "lucide-react";
 import { type MouseEvent, useState } from "react";
 
 import { resolveDiscoveredServerUrl } from "../../browser/browserTargetResolver";
@@ -48,6 +49,7 @@ export function ThreadServersPanel(props: {
     label: "thread server stop",
   });
   const [stoppingKey, setStoppingKey] = useState<string | null>(null);
+  const navigate = useNavigate();
 
   if (servers.length === 0) return null;
   const externalClickLabel = isMacPlatform(navigator.platform) ? "⌘-click" : "Ctrl-click";
@@ -118,7 +120,12 @@ export function ThreadServersPanel(props: {
                 >
                   <GlobeIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
                   {/* The end padding keeps text clear of the stop button. */}
-                  <span className={cn("flex min-w-0 flex-1 flex-col gap-0.5", stoppable && "pe-6")}>
+                  <span
+                    className={cn(
+                      "flex min-w-0 flex-1 flex-col gap-0.5",
+                      (stoppable || canOpen) && (stoppable && canOpen ? "pe-12" : "pe-6"),
+                    )}
+                  >
                     <span className="truncate text-sm font-medium leading-4 text-foreground/85">
                       localhost:{server.port}
                     </span>
@@ -133,30 +140,58 @@ export function ThreadServersPanel(props: {
                   Open in the browser panel. {externalClickLabel} for your browser.
                 </TooltipPopup>
               </Tooltip>
-              {stoppable ? (
-                <div className="pointer-events-none absolute right-1 top-1/2 -translate-y-1/2 opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <ThreadDetailsControl
-                          size="icon-xs"
-                          variant="ghost"
-                          part="icon"
-                          tone="destructive"
-                          aria-label={`Stop localhost:${server.port}`}
-                          disabled={stoppingKey !== null}
-                          onClick={() => void stop(server)}
-                        />
-                      }
-                    >
-                      {stoppingKey === key ? (
-                        <LoaderCircleIcon aria-hidden className="size-3 animate-spin" />
-                      ) : (
-                        <SquareIcon aria-hidden className="size-3 fill-current" />
-                      )}
-                    </TooltipTrigger>
-                    <TooltipPopup side="left">Stop server</TooltipPopup>
-                  </Tooltip>
+              {stoppable || canOpen ? (
+                <div className="pointer-events-none absolute right-1 top-1/2 flex -translate-y-1/2 gap-0.5 opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 pointer-coarse:pointer-events-auto pointer-coarse:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100">
+                  {canOpen ? (
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <ThreadDetailsControl
+                            size="icon-xs"
+                            variant="ghost"
+                            part="icon"
+                            aria-label={`Forward localhost:${server.port}`}
+                            onClick={() =>
+                              void navigate({
+                                to: "/ports",
+                                search: {
+                                  environmentId: props.environmentId,
+                                  url: `http://localhost:${server.port}/`,
+                                },
+                              })
+                            }
+                          />
+                        }
+                      >
+                        <EthernetPortIcon aria-hidden className="size-3" />
+                      </TooltipTrigger>
+                      <TooltipPopup side="left">Forward and open on any device</TooltipPopup>
+                    </Tooltip>
+                  ) : null}
+                  {stoppable ? (
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <ThreadDetailsControl
+                            size="icon-xs"
+                            variant="ghost"
+                            part="icon"
+                            tone="destructive"
+                            aria-label={`Stop localhost:${server.port}`}
+                            disabled={stoppingKey !== null}
+                            onClick={() => void stop(server)}
+                          />
+                        }
+                      >
+                        {stoppingKey === key ? (
+                          <LoaderCircleIcon aria-hidden className="size-3 animate-spin" />
+                        ) : (
+                          <SquareIcon aria-hidden className="size-3 fill-current" />
+                        )}
+                      </TooltipTrigger>
+                      <TooltipPopup side="left">Stop server</TooltipPopup>
+                    </Tooltip>
+                  ) : null}
                 </div>
               ) : null}
             </li>

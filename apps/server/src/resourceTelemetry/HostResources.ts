@@ -26,6 +26,23 @@ function readCpu() {
   return { ...cpu, count: cpus.length };
 }
 
+/** MemAvailable and swap from Linux's /proc/meminfo, in bytes; missing fields are null. */
+export function parseMeminfo(meminfo: string) {
+  const kb = (field: string) => {
+    const value = new RegExp(`^${field}:\\s+(\\d+)\\s+kB$`, "m").exec(meminfo)?.[1];
+    return value === undefined ? null : Number(value) * 1024;
+  };
+  const swapTotal = kb("SwapTotal");
+  const swapFree = kb("SwapFree");
+  return {
+    availableMemoryBytes: kb("MemAvailable"),
+    swap:
+      swapTotal === null || swapFree === null
+        ? null
+        : { swapTotalBytes: swapTotal, swapFreeBytes: Math.min(swapTotal, swapFree) },
+  };
+}
+
 function darwinAvailableMemory(output: string): number | null {
   const pageSize = /page size of (\d+) bytes/.exec(output)?.[1];
   const free = /^Pages free:\s+(\d+)\./m.exec(output)?.[1];
@@ -55,12 +72,14 @@ const make = Effect.fn("makeHostResources")(function* () {
     const totalMemoryBytes = NodeOS.totalmem();
     // On Windows libuv returns GlobalMemoryStatusEx.ullAvailPhys, including standby memory.
     let availableMemoryBytes = NodeOS.freemem();
+    let swap: { swapTotalBytes: number; swapFreeBytes: number } | null = null;
     if (platform === "linux") {
       const meminfo = yield* fs
         .readFileString("/proc/meminfo")
         .pipe(Effect.orElseSucceed(() => ""));
-      const available = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
-      if (available) availableMemoryBytes = Number(available) * 1024;
+      const parsed = parseMeminfo(meminfo);
+      if (parsed.availableMemoryBytes !== null) availableMemoryBytes = parsed.availableMemoryBytes;
+      swap = parsed.swap;
     } else if (platform === "darwin") {
       const output = yield* spawner
         .string(ChildProcess.make("/usr/bin/vm_stat", [], { stdin: "ignore", stderr: "ignore" }))
@@ -76,6 +95,7 @@ const make = Effect.fn("makeHostResources")(function* () {
       cpuCount: cpu.count,
       availableMemoryBytes: Math.min(totalMemoryBytes, Math.max(0, availableMemoryBytes)),
       totalMemoryBytes,
+      ...swap,
     };
   });
 

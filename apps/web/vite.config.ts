@@ -354,6 +354,8 @@ export default defineConfig(() => {
                   target: devProxyTarget,
                   changeOrigin: !DEV_PROXIED_ORIGIN_PRESERVING_PREFIXES.has(prefix),
                   ...(prefix === "/ws" || prefix === "/api" ? { ws: true } : {}),
+                  // Cookie sockets under /api compare Origin to the forwarded host.
+                  ...(prefix === "/api" ? { xfwd: true } : {}),
                 },
               ]),
             ),

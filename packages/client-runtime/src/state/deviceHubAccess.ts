@@ -20,6 +20,28 @@ export { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts
 
 const TICKET_TIMEOUT_MS = 8_000;
 
+/** A short-lived `media` ticket, minted even for cookie sessions whose cookie stays on T3's origin. */
+export const issueMediaTicket = Effect.fn("clientRuntime.state.issueMediaTicket")(function* (
+  prepared: PreparedConnection,
+): Effect.fn.Return<string, RemoteEnvironmentRequestError, HttpClient.HttpClient> {
+  const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
+  const remoteAuthorization = yield* Effect.serviceOption(
+    RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
+  );
+  const ticket = yield* executeAuthenticatedEnvironmentHttpRequest({
+    prepared,
+    signer,
+    remoteAuthorization,
+    group: "auth",
+    method: "POST",
+    url: (urls) => urls.webSocketTicketFor({ params: { use: "media" } }),
+    timeoutMs: TICKET_TIMEOUT_MS,
+    request: ({ client, headers }) =>
+      client.webSocketTicketFor({ headers, params: { use: "media" } }),
+  });
+  return Redacted.value(ticket.ticket);
+});
+
 export const resolveDeviceHubAccess = Effect.fn("clientRuntime.state.resolveDeviceHubAccess")(
   function* (input: {
     readonly prepared: PreparedConnection;
@@ -30,26 +52,7 @@ export const resolveDeviceHubAccess = Effect.fn("clientRuntime.state.resolveDevi
     if (input.prepared.httpAuthorization === null) {
       return { httpBase, wsBase, query: {}, credentials: true };
     }
-    const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
-    const remoteAuthorization = yield* Effect.serviceOption(
-      RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
-    );
-    const ticket = yield* executeAuthenticatedEnvironmentHttpRequest({
-      prepared: input.prepared,
-      signer,
-      remoteAuthorization,
-      group: "auth",
-      method: "POST",
-      url: (urls) => urls.webSocketTicketFor({ params: { use: "media" } }),
-      timeoutMs: TICKET_TIMEOUT_MS,
-      request: ({ client, headers }) =>
-        client.webSocketTicketFor({ headers, params: { use: "media" } }),
-    });
-    return {
-      httpBase,
-      wsBase,
-      query: { wsTicket: Redacted.value(ticket.ticket) },
-      credentials: false,
-    };
+    const wsTicket = yield* issueMediaTicket(input.prepared);
+    return { httpBase, wsBase, query: { wsTicket }, credentials: false };
   },
 );

@@ -20,7 +20,7 @@ import { type AppSymbolName, SymbolView } from "../../components/ui/AppSymbol";
 import { MaskedView } from "@expo/ui/community/masked-view";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
-import { useIsFocused } from "@react-navigation/native";
+import { useIsFocused, useNavigation } from "@react-navigation/native";
 import {
   useEffect,
   useEffectEvent,
@@ -923,6 +923,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   },
 ) {
   const { row, expanded } = props;
+  const navigation = useNavigation();
   const openLinkedThread = useOpenLinkedThread();
   const streamsOutput =
     useCommandOutputStreaming(props.environmentId) &&
@@ -1010,7 +1011,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     row.projectedItem.item.type === "notification"
       ? notificationChildThreadId(row.projectedItem.item.source)
       : undefined;
-  const canExpand = row.canExpand && notifiedSubagentThreadId === undefined;
+  // Commands open their own page with steps, cost, and full output instead of expanding.
+  const opensCommandDetails =
+    row.projectedItem.item.type === "command_execution" && !row.groupStandIn;
+  const canExpand = row.canExpand && notifiedSubagentThreadId === undefined && !opensCommandDetails;
   const reasoning = row.projectedItem.item.type === "reasoning" ? row.projectedItem.item : null;
   const fetchedItem = fetchedDetail.data?.item ?? null;
   const isRead = toolGroupAction(row.workEntry) === "read";
@@ -1084,15 +1088,21 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     >
       <WorkLogPressable
         accessibilityRole={
-          notifiedSubagentThreadId !== undefined ? "link" : canExpand ? "button" : undefined
+          notifiedSubagentThreadId !== undefined || opensCommandDetails
+            ? "link"
+            : canExpand
+              ? "button"
+              : undefined
         }
         accessibilityLabel={failed ? `${accessiblePreview}, tool call failed` : accessiblePreview}
         accessibilityHint={
           notifiedSubagentThreadId !== undefined
             ? "Opens this agent's thread. Long press to copy."
-            : canExpand
-              ? `Double tap to ${expanded ? "hide" : "show"} full details. Long press to copy.`
-              : "Long press to copy."
+            : opensCommandDetails
+              ? "Opens the command's details and output. Long press to copy."
+              : canExpand
+                ? `Double tap to ${expanded ? "hide" : "show"} full details. Long press to copy.`
+                : "Long press to copy."
         }
         accessibilityState={canExpand ? { expanded } : undefined}
         onPress={() => {
@@ -1100,6 +1110,14 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             openLinkedThread({
               environmentId: String(props.environmentId),
               threadId: String(notifiedSubagentThreadId),
+            });
+            return;
+          }
+          if (opensCommandDetails) {
+            navigation.navigate("ThreadCommandDetails", {
+              environmentId: String(props.environmentId),
+              threadId: String(row.projectedItem.sourceThreadId),
+              itemId: String(row.projectedItem.sourceItemId),
             });
             return;
           }

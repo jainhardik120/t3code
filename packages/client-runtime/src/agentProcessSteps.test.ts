@@ -2,7 +2,7 @@ import type { AgentActivityProcess } from "@t3tools/contracts";
 import { parseShellCommand } from "@t3tools/shared/shellCommand";
 import { describe, expect, it } from "vite-plus/test";
 
-import { matchProcessesToSteps } from "./commandStepTiming";
+import { matchProcessesToSteps } from "./agentProcesses.ts";
 
 function proc(pid: number, command: string, ppid = 1): AgentActivityProcess {
   return {

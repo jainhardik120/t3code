@@ -30,18 +30,24 @@ import { getSyntaxHighlighterPromise } from "../../lib/syntaxHighlighting";
 import { tickTextContent } from "../../lib/tickTextContent";
 import { cn } from "../../lib/utils";
 import {
-  type AgentProcessNode,
+  BACKGROUND_COMMAND_NOTICE,
+  BACKGROUND_COMMAND_REFRESH_MS,
+  commandOutputStreams,
+  formatCommandDuration,
+} from "@t3tools/client-runtime/command-details";
+import {
   buildAgentProcessTree,
   findCommandProcessNode,
+  flattenProcessNodes,
   formatActivityBytes,
   formatActivityCpu,
-  useThreadAgentActivity,
-} from "../../state/agentActivity";
+  matchProcessesToSteps,
+} from "@t3tools/client-runtime/agent-processes";
+import { useThreadAgentActivity } from "../../state/agentActivity";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useTurnItemDetail } from "../../state/queries";
 import { useEnvironmentQuery } from "../../state/query";
 import { useCommandOutputStreaming } from "./CommandOutputPanel";
-import { matchProcessesToSteps } from "./commandStepTiming";
 import type { TurnItemSource } from "./timelineRowContext";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -59,36 +65,10 @@ interface CommandDetailsDialogProps {
   readonly onClose: () => void;
 }
 
-const ANSI_PATTERN = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007]*\u0007/g;
-
-/** Claude stores Bash results as a JSON envelope; show its streams, not the wrapper. */
-function readCommandOutput(raw: string): { stdout: string; stderr: string } {
-  if (raw.startsWith("{")) {
-    try {
-      const parsed: unknown = JSON.parse(raw);
-      if (parsed && typeof parsed === "object" && "stdout" in parsed) {
-        const { stdout, stderr } = parsed as { stdout?: unknown; stderr?: unknown };
-        return {
-          stdout: typeof stdout === "string" ? stdout : "",
-          stderr: typeof stderr === "string" ? stderr : "",
-        };
-      }
-    } catch {
-      // Not an envelope; fall through to plain text.
-    }
-  }
-  return { stdout: raw, stderr: "" };
-}
-
-const BACKGROUND_NOTICE = /Output is being written to: \/\S+\.output\b/;
-const BACKGROUND_REFRESH_MS = 2_000;
-
-function outputStreams(raw: string) {
-  const { stdout, stderr } = readCommandOutput(raw);
-  return { stdout: stdout.replace(ANSI_PATTERN, ""), stderr: stderr.replace(ANSI_PATTERN, "") };
-}
-
-function outputSections(parsed: ParsedShellCommand, streams: ReturnType<typeof outputStreams>) {
+function outputSections(
+  parsed: ParsedShellCommand,
+  streams: ReturnType<typeof commandOutputStreams>,
+) {
   const stdoutSections =
     streams.stdout.length > 0 ? splitShellOutputSections(parsed, streams.stdout) : [];
   return streams.stderr.trim().length > 0
@@ -117,22 +97,6 @@ function lineCount(text: string): string {
 function formatFileSize(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-}
-
-function formatDuration(
-  startedAt: DateTime.Utc | null,
-  completedAt: DateTime.Utc | null,
-): string | null {
-  if (!startedAt || !completedAt) return null;
-  const ms = DateTime.toEpochMillis(completedAt) - DateTime.toEpochMillis(startedAt);
-  if (!Number.isFinite(ms) || ms < 0) return null;
-  if (ms < 1000) return `${ms}ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)}s`;
-  return `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`;
-}
-
-function flattenProcessNodes(nodes: ReadonlyArray<AgentProcessNode>): AgentActivityProcess[] {
-  return nodes.flatMap((node) => [node.process, ...flattenProcessNodes(node.children)]);
 }
 
 interface StepTiming {
@@ -206,7 +170,7 @@ export function CommandDetailsDialog({
   const shownParsed = shownInput === item.input ? parsed : parseShellCommand(shownInput);
   const [view, setView] = useState<"parsed" | "raw">("parsed");
   // Claude's run_in_background returns a notice; the real output keeps growing in a task file.
-  const isBackground = item.output !== undefined && BACKGROUND_NOTICE.test(item.output);
+  const isBackground = item.output !== undefined && BACKGROUND_COMMAND_NOTICE.test(item.output);
   const background = useEnvironmentQuery(
     isBackground
       ? orchestrationEnvironment.backgroundCommandOutput({
@@ -219,7 +183,7 @@ export function CommandDetailsDialog({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- re-reads a file on the host that grows while the dialog is open
   useEffect(() => {
     if (!isBackground) return;
-    const timer = window.setInterval(refreshBackground, BACKGROUND_REFRESH_MS);
+    const timer = window.setInterval(refreshBackground, BACKGROUND_COMMAND_REFRESH_MS);
     return () => window.clearInterval(timer);
   }, [isBackground, refreshBackground]);
   const backgroundText = background.data?.text;
@@ -236,7 +200,7 @@ export function CommandDetailsDialog({
   );
   const liveText = running ? live.data?.output.text || undefined : undefined;
   const rawOutput = backgroundText ?? liveText ?? item.output;
-  const streams = rawOutput === undefined ? null : outputStreams(rawOutput);
+  const streams = rawOutput === undefined ? null : commandOutputStreams(rawOutput);
   const output =
     streams === null
       ? null
@@ -285,7 +249,7 @@ export function CommandDetailsDialog({
     item.status === "failed" ||
     item.outputIndicatesFailure === true ||
     (exitCode !== undefined && exitCode !== 0);
-  const duration = formatDuration(item.startedAt, item.completedAt);
+  const duration = formatCommandDuration(item.startedAt, item.completedAt);
   const firstSummary = shownParsed.steps.find(
     (step): step is Extract<ShellStep, { kind: "run" }> => step.kind === "run",
   );
