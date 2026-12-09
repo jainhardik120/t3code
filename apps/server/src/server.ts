@@ -42,7 +42,6 @@ import * as PullRequestProviderRegistry from "./pullRequest/PullRequestProviderR
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as PullRequestFilesViewed from "./persistence/PullRequestFilesViewed.ts";
-import * as ProviderSessionRuntime from "./persistence/ProviderSessionRuntime.ts";
 import * as PushDevices from "./persistence/PushDevices.ts";
 import * as PullRequestReviewGuides from "./persistence/PullRequestReviewGuides.ts";
 import * as PullRequestReviewGuideService from "./pullRequest/PullRequestReviewGuideService.ts";
@@ -349,11 +348,10 @@ const layerHttpServer = Layer.unwrap(
 
 const layerPlatformServices = DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer));
 
-// PushDevices backs the FCM push sink and its registration RPC.
-// ProviderSessionRuntime is merged so the RPC surface can resolve a transcript
-// session back to its thread for the usage page; the repository is stateless,
-// so a second instance costs nothing.
-const layerPersistence = Layer.mergeAll(PushDevices.layer, ProviderSessionRuntime.layer).pipe(
+// PushDevices backs the FCM push sink and its registration RPC. The projection
+// store lets the usage page resolve a transcript session back to its thread; it
+// is stateless over SQL, so another instance costs nothing.
+const layerPersistence = Layer.mergeAll(PushDevices.layer, ProjectionStoreV2.layer).pipe(
   Layer.provideMerge(SqlitePersistence.layerConfig),
 );
 

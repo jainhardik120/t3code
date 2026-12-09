@@ -120,7 +120,6 @@ import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as PushDevices from "./persistence/PushDevices.ts";
-import * as ProviderSessionRuntime from "./persistence/ProviderSessionRuntime.ts";
 import * as ChatGptConnector from "./chatgpt/ChatGptConnector.ts";
 import * as AgentActivity from "./orchestration-v2/AgentActivity.ts";
 import * as BackgroundCommandOutput from "./orchestration-v2/BackgroundCommandOutput.ts";
@@ -806,7 +805,7 @@ it.effect.each(["pending", "cached"] as const)(
           Layer.mock(AgentActivity.AgentActivity)({}),
           Layer.mock(BackgroundCommandOutput.BackgroundCommandOutput)({}),
           Layer.mock(PushDevices.PushDeviceRepository)({}),
-          Layer.mock(ProviderSessionRuntime.ProviderSessionRuntimeRepository)({}),
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
         ),
       ),
       Effect.scoped,
@@ -968,7 +967,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
         Layer.mock(AgentActivity.AgentActivity)({}),
         Layer.mock(BackgroundCommandOutput.BackgroundCommandOutput)({}),
         Layer.mock(PushDevices.PushDeviceRepository)({}),
-        Layer.mock(ProviderSessionRuntime.ProviderSessionRuntimeRepository)({}),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
       ),
     ),
     Effect.scoped,

@@ -3238,7 +3238,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
-  it.effect("shows the native goal of the active provider thread on the shell", () =>
+  it.effect("reads provider threads' native goal and native session ids", () =>
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const now = yield* DateTime.now;
@@ -3290,7 +3290,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             providerSessionId: null,
             appThreadId: threadId,
             ownerNodeId: null,
-            nativeThreadRef: null,
+            nativeThreadRef: { driver, nativeId: `native-${suffix}`, strength: "strong" },
             nativeConversationHeadRef: null,
             status: "idle",
             firstRunOrdinal: null,
@@ -3312,6 +3312,15 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.deepEqual(yield* shellGoal, goal);
       yield* applyProviderThread("second", null, 1);
       assert.isNull(yield* shellGoal);
+      // The usage page labels a transcript session through this id, oldest first.
+      assert.deepEqual(yield* projectionStore.listNativeSessions(threadId), [
+        { nativeId: "native-first", threadId, threadTitle: "Provider goal" },
+        { nativeId: "native-second", threadId, threadTitle: "Provider goal" },
+      ]);
+      assert.deepEqual(
+        yield* projectionStore.listNativeSessions(ThreadId.make("thread:other")),
+        [],
+      );
     }),
   );
 

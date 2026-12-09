@@ -145,7 +145,10 @@ import {
   toShellApplicationEvent,
   type ShellApplicationEvent,
 } from "./orchestration-v2/ShellStream.ts";
-import { ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION } from "./orchestration-v2/ProjectionStore.ts";
+import {
+  ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
+  ProjectionStoreV2,
+} from "./orchestration-v2/ProjectionStore.ts";
 import {
   coalesceLiveUpdatedEvents,
   coalesceThreadLiveStream,
@@ -254,10 +257,8 @@ import {
 import {
   attachSessionLinks,
   buildSessionLinks,
-  resumeSessionId,
   type ThreadLabel,
 } from "./usage/usageSessionLinks.ts";
-import * as ProviderSessionRuntime from "./persistence/ProviderSessionRuntime.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
@@ -1438,7 +1439,7 @@ export const layerWsRpc = (
       const resourceTelemetry = yield* ResourceTelemetry.ResourceTelemetry;
       const agentActivity = yield* AgentActivity.AgentActivity;
       const backgroundCommandOutput = yield* BackgroundCommandOutput.BackgroundCommandOutput;
-      const providerSessionRuntime = yield* ProviderSessionRuntime.ProviderSessionRuntimeRepository;
+      const projections = yield* ProjectionStoreV2;
       const relayClient = yield* RelayClient.RelayClient;
       const pushDevices = yield* PushDevices.PushDeviceRepository;
       /**
@@ -1452,14 +1453,10 @@ export const layerWsRpc = (
         input: Parameters<typeof usage.readSummary>[0],
       ) {
         const summary = yield* usage.readSummary(input);
-        const links = yield* Effect.gen(function* () {
-          const runtimes = yield* providerSessionRuntime.list();
-          const shells = yield* threadManagement.getShellSnapshot();
-          const titleByThreadId = new Map(
-            shells.threads.map((thread) => [thread.id as string, thread.title]),
-          );
-          return buildSessionLinks(runtimes, titleByThreadId);
-        }).pipe(Effect.catchCause(() => Effect.succeed(new Map<string, ThreadLabel>())));
+        const links = yield* projections.listNativeSessions().pipe(
+          Effect.map(buildSessionLinks),
+          Effect.catchCause(() => Effect.succeed(new Map<string, ThreadLabel>())),
+        );
         return attachSessionLinks(summary, links);
       });
 
@@ -1467,18 +1464,17 @@ export const layerWsRpc = (
        * Cost of the provider session a thread is currently on.
        *
        * The transcript's session id is only known to this server, through the
-       * resume cursor, so the client asks by thread and the lookup happens here.
+       * projected provider thread, so the client asks by thread and the lookup happens here.
        */
       const readThreadUsageCost = Effect.fn("readThreadUsageCost")(function* (input: {
         readonly threadId: ThreadId;
       }) {
-        const runtime = yield* providerSessionRuntime
-          .getByThreadId({ threadId: input.threadId })
-          .pipe(Effect.catchCause(() => Effect.succeedNone));
-        if (Option.isNone(runtime)) return null;
-        const sessionId = resumeSessionId(runtime.value.resumeCursor);
-        if (sessionId === null) return null;
-        return yield* usage.readSessionCost(sessionId);
+        const sessions = yield* projections
+          .listNativeSessions(input.threadId)
+          .pipe(Effect.catchCause(() => Effect.succeed([])));
+        const current = sessions.at(-1);
+        if (current === undefined) return null;
+        return yield* usage.readSessionCost(current.nativeId);
       });
 
       // Webhook URLs start agents; expose them only to operate-scoped sessions while keeping tasks readable.

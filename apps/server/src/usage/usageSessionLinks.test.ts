@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import type { UsageDay, UsageSessionBucket, UsageSummary } from "@t3tools/contracts";
 
-import { attachSessionLinks, buildSessionLinks, resumeSessionId } from "./usageSessionLinks.ts";
+import { attachSessionLinks, buildSessionLinks } from "./usageSessionLinks.ts";
 
 function session(overrides: Partial<UsageSessionBucket> = {}): UsageSessionBucket {
   return {
@@ -45,45 +45,16 @@ function summary(sessions: readonly UsageSessionBucket[]): UsageSummary {
   };
 }
 
-describe("resumeSessionId", () => {
-  it("reads the resume id from a stored cursor", () => {
-    expect(resumeSessionId({ threadId: "t1", resume: "session-a", turnCount: 1 })).toBe(
-      "session-a",
-    );
-  });
-
-  it("yields nothing for a cursor that does not carry one", () => {
-    // The cursor is opaque JSON, so anything unexpected must produce no link
-    // rather than a bogus one.
-    expect(resumeSessionId(null)).toBeNull();
-    expect(resumeSessionId("session-a")).toBeNull();
-    expect(resumeSessionId({})).toBeNull();
-    expect(resumeSessionId({ resume: "" })).toBeNull();
-    expect(resumeSessionId({ resume: 42 })).toBeNull();
-  });
-});
-
 describe("buildSessionLinks", () => {
-  it("maps resumable sessions to their thread and title", () => {
-    const links = buildSessionLinks(
-      [
-        { threadId: "t1", resumeCursor: { resume: "session-a" } },
-        { threadId: "t2", resumeCursor: null },
-      ],
-      new Map([["t1", "Fix the parser"]]),
-    );
+  it("maps native sessions to their thread, the latest thread winning a shared id", () => {
+    const links = buildSessionLinks([
+      { nativeId: "session-a", threadId: "t1", threadTitle: "Fix the parser" },
+      { nativeId: "session-b", threadId: "t1", threadTitle: "Fix the parser" },
+      { nativeId: "session-a", threadId: "t2", threadTitle: "Fork of parser fix" },
+    ]);
 
-    expect(links.get("session-a")).toEqual({ threadId: "t1", threadTitle: "Fix the parser" });
-    expect(links.size).toBe(1);
-  });
-
-  it("keeps a thread whose title is unknown", () => {
-    const links = buildSessionLinks(
-      [{ threadId: "t1", resumeCursor: { resume: "session-a" } }],
-      new Map(),
-    );
-
-    expect(links.get("session-a")).toEqual({ threadId: "t1", threadTitle: null });
+    expect(links.get("session-a")).toEqual({ threadId: "t2", threadTitle: "Fork of parser fix" });
+    expect(links.get("session-b")).toEqual({ threadId: "t1", threadTitle: "Fix the parser" });
   });
 });
 

@@ -473,6 +473,18 @@ export interface ProjectionStoreV2Shape {
   >;
   /** Threads that are not deleted, archived ones included. */
   readonly countThreads: () => Effect.Effect<number, ProjectionStoreV2Error>;
+  /**
+   * Each provider's own session id (a Claude transcript's `sessionId`) and the thread that
+   * drove it, oldest first; scoped to one thread when given.
+   */
+  readonly listNativeSessions: (threadId?: ThreadId) => Effect.Effect<
+    ReadonlyArray<{
+      readonly nativeId: string;
+      readonly threadId: ThreadId;
+      readonly threadTitle: string;
+    }>,
+    ProjectionStoreV2Error
+  >;
   /** Every active thread, in shell order. */
   readonly listActiveShellIndex: () => Effect.Effect<
     ReadonlyArray<ActiveShellIndexEntry>,
@@ -6776,6 +6788,32 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       return rows[0]?.count ?? 0;
     }, Effect.mapError(shellSnapshotReadError));
 
+    const listNativeSessions = Effect.fn("ProjectionStore.listNativeSessions")(function* (
+      threadId?: ThreadId,
+    ) {
+      const rows = yield* sql<{
+        readonly native_id: string;
+        readonly thread_id: string;
+        readonly title: string;
+      }>`
+        SELECT
+          json_extract(p.payload_json, '$.nativeThreadRef.nativeId') AS native_id,
+          t.thread_id,
+          t.title
+        FROM orchestration_v2_projection_provider_threads AS p
+        JOIN orchestration_v2_projection_threads AS t ON t.thread_id = p.thread_id
+        WHERE t.deleted_at IS NULL
+          AND native_id IS NOT NULL
+          ${threadId === undefined ? sql`` : sql`AND t.thread_id = ${threadId}`}
+        ORDER BY p.updated_at
+      `;
+      return rows.map((row) => ({
+        nativeId: row.native_id,
+        threadId: ThreadId.make(row.thread_id),
+        threadTitle: row.title,
+      }));
+    }, Effect.mapError(shellSnapshotReadError));
+
     const listActiveShellIndex = Effect.fn("ProjectionStore.listActiveShellIndex")(function* () {
       const rows = yield* sql<{
         readonly thread_id: string;
@@ -7020,6 +7058,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getShellSnapshot: readOnReader(getShellSnapshot),
       listActiveSubagentThreadIds: readOnReader(listActiveSubagentThreadIds),
       countThreads: readOnReader(countThreads),
+      listNativeSessions: readOnReader(listNativeSessions),
       listActiveShellIndex: readOnReader(listActiveShellIndex),
       readShellSnapshot: readOnReader(readShellSnapshot),
       listOlderSettledThreads: readOnReader(listOlderSettledThreads),
