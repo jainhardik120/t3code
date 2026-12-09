@@ -184,7 +184,29 @@ function commandWords(process: AgentActivityProcess): string[] {
     }
     break;
   }
-  return words.slice(index);
+  return asTypedCommand(words.slice(index));
+}
+
+const NODE_VALUE_FLAGS = new Set(["-r", "--require", "--import", "--loader"]);
+
+/**
+ * Node CLIs run as `node /…/bin/pnpm -s build`, and npm retitles `npx tsc` to
+ * `npm exec tsc`; rewrite both to the words the user typed.
+ */
+function asTypedCommand(words: string[]): string[] {
+  const program = words[0]?.split("/").pop();
+  if (program === "npm" && words[1] === "exec") return ["npx", ...words.slice(2)];
+  if (program !== "node") return words;
+  let index = 1;
+  while (words[index]?.startsWith("-")) index += NODE_VALUE_FLAGS.has(words[index]!) ? 2 : 1;
+  const script = words[index];
+  if (script === undefined) return words;
+  const name = script
+    .split("/")
+    .pop()!
+    .replace(/\.[cm]?js$/, "")
+    .replace(/-cli$/, "");
+  return [name, ...words.slice(index + 1)];
 }
 
 /**
