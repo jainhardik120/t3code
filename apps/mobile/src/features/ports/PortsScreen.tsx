@@ -12,7 +12,7 @@ import {
   resolvePortForwardAddress,
 } from "@t3tools/shared/portForward";
 import * as Option from "effect/Option";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { View } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -23,6 +23,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
+import { useHardwareBack } from "../../lib/backHandler";
 import { useEnvironments } from "../../state/environments";
 import { issuePortForwardTicket } from "../../state/portForward";
 import { serverEnvironment } from "../../state/server";
@@ -48,14 +49,14 @@ function readLocationMessage(data: string): string | null {
 }
 
 /** Forwarded ports open in a frame on the T3 origin; they refuse to load anywhere else. */
-export function PortsRouteScreen() {
+export function PortsScreen() {
   const { environments } = useEnvironments();
   const environment = environments.find(
     (entry) =>
       parsePortForwardTemplate(entry.serverConfig?.settings.portForwardUrlTemplate ?? "") !== null,
   );
   return (
-    <SettingsScreen title="Ports">
+    <SettingsScreen title="Ports" workspaceRoot>
       {environment ? (
         <Ports environmentId={environment.environmentId} />
       ) : (
@@ -84,6 +85,13 @@ function Ports(props: { readonly environmentId: EnvironmentId }) {
   const [address, setAddress] = useState("");
   const [frame, setFrame] = useState<string | null>(null);
   const [opening, setOpening] = useState(false);
+  const webView = useRef<WebView<object>>(null);
+  const canGoBack = useRef(false);
+  useHardwareBack(frame !== null, () => {
+    if (canGoBack.current) webView.current?.goBack();
+    else setFrame(null);
+    return true;
+  });
 
   const setForwarded = (port: number, forwarded: boolean) =>
     updateSettings({
@@ -174,7 +182,11 @@ function Ports(props: { readonly environmentId: EnvironmentId }) {
       <View className="flex-1" style={{ paddingBottom: insets.bottom }}>
         {addressBar}
         <WebView
+          ref={webView}
           source={{ uri: frame }}
+          onNavigationStateChange={(state) => {
+            canGoBack.current = state.canGoBack;
+          }}
           className="flex-1"
           onMessage={onMessage}
           sharedCookiesEnabled

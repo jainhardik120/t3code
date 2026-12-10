@@ -95,7 +95,7 @@ in thread details. Enter the address pattern once with `{port}` where the port g
 `https://{port}-t3.example.com`.
 Turn on the ports you want, or type a port or a `localhost` URL into the address bar. A pasted
 sign-in callback such as `http://localhost:3000/api/auth/callback?code=…` opens on the host
-and finishes the sign-in. On mobile, use **Settings → Ports**.
+and finishes the sign-in. On mobile, use the **Ports** tab.
 
 Forwarded ports load only inside T3 Code. Opening the address directly in a browser
 tab is refused. Pages that open sign-in pop-ups to other sites still work, but the
