@@ -8,10 +8,12 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -19,16 +21,23 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as ProjectService from "../project/ProjectService.ts";
 import * as PushDevices from "../persistence/PushDevices.ts";
 import { shouldPublishAgentAwarenessEvent } from "../relay/AgentAwarenessRelay.ts";
-import { FCM_SERVICE_ACCOUNT_SECRET, PUSH_ANDROID_CHANNEL_ID } from "./config.ts";
+import {
+  FCM_SERVICE_ACCOUNT_SECRET,
+  PUSH_ANDROID_CHANNEL_ID,
+  WIDGET_REFRESH_PUSH_KIND,
+} from "./config.ts";
+import { buildPushContent, pushStatusLabel, readPushDetail } from "./pushContent.ts";
 import {
   type FcmAccessToken,
+  type FcmMessage,
   type FcmServiceAccount,
   mintAccessToken,
   parseServiceAccount,
   sendMessage,
 } from "./FcmClient.ts";
 
-const NOTIFICATION_DETAIL_MAX_LENGTH = 140;
+// Runs change phase in bursts, and a home-screen widget needs only the last one.
+const WIDGET_REFRESH_DEBOUNCE = "5 seconds";
 
 export class FcmPushSink extends Context.Service<
   FcmPushSink,
@@ -81,6 +90,8 @@ const make = Effect.gen(function* () {
   // is only sent for threads that were previously active — this suppresses a
   // spurious "finished" at thread birth.
   const everActiveThreads = new Set<ThreadId>();
+  const sql = yield* SqlClient.SqlClient;
+  const widgetRefreshes = yield* Queue.sliding<void>(1);
   const accessTokenRef = yield* Ref.make<FcmAccessToken | null>(null);
 
   const readFcmAccount: Effect.Effect<FcmServiceAccount | null> = Effect.gen(function* () {
@@ -114,20 +125,12 @@ const make = Effect.gen(function* () {
     readonly account: FcmServiceAccount;
     readonly accessToken: string;
     readonly device: PushDevices.PushDeviceRecord;
-    readonly title: string;
-    readonly body: string;
-    readonly data: Record<string, string>;
+    readonly message: Omit<FcmMessage, "token">;
   }) =>
     sendMessage({
       accessToken: input.accessToken,
       projectId: input.account.projectId,
-      message: {
-        token: input.device.token,
-        title: input.title,
-        body: input.body,
-        data: input.data,
-        androidChannelId: PUSH_ANDROID_CHANNEL_ID,
-      },
+      message: { token: input.device.token, ...input.message },
     }).pipe(
       Effect.provide(FetchHttpClient.layer),
       Effect.flatMap((result) =>
@@ -188,7 +191,11 @@ const make = Effect.gen(function* () {
     }
 
     // Only alert on a genuine transition into an alerting phase.
-    if (phase === previous || state === null) {
+    if (phase === previous) {
+      return;
+    }
+    yield* Queue.offer(widgetRefreshes, undefined);
+    if (state === null || Option.isNone(thread)) {
       return;
     }
     const category = pushCategoryForPhase(state.phase);
@@ -211,10 +218,17 @@ const make = Effect.gen(function* () {
     }
 
     const accessToken = yield* getAccessToken(account);
-    const detail = state.detail?.trim().slice(0, NOTIFICATION_DETAIL_MAX_LENGTH);
-    const title = state.headline;
-    const body =
-      detail && detail.length > 0 ? detail : `${state.projectTitle} · ${state.threadTitle}`;
+    // An alert without its detail still says which thread needs what.
+    const detail = yield* readPushDetail(thread.value, state.phase).pipe(
+      Effect.provideService(SqlClient.SqlClient, sql),
+      Effect.orElseSucceed(() => null),
+    );
+    const content = buildPushContent({
+      threadTitle: state.threadTitle,
+      projectTitle: state.projectTitle,
+      status: pushStatusLabel(state.phase, thread.value),
+      detail,
+    });
     const data: Record<string, string> = {
       deepLink: state.deepLink,
       environmentId,
@@ -228,10 +242,46 @@ const make = Effect.gen(function* () {
     });
     yield* Effect.forEach(
       targets,
-      (device) => sendToDevice({ account, accessToken, device, title, body, data }),
+      (device) =>
+        sendToDevice({
+          account,
+          accessToken,
+          device,
+          message: {
+            data,
+            alert: { ...content, androidChannelId: PUSH_ANDROID_CHANNEL_ID, tag: threadId },
+          },
+        }),
       { concurrency: 4, discard: true },
     );
   });
+
+  const refreshWidgets = Effect.fn("FcmPushSink.refreshWidgets")(
+    function* () {
+      const account = yield* readFcmAccount;
+      if (!account) return;
+      const devices = yield* pushDevices.listAll();
+      const targets = devices.filter(
+        (device) => device.platform === "android" && device.preferences.refreshWidgets === true,
+      );
+      if (targets.length === 0) return;
+      const accessToken = yield* getAccessToken(account);
+      yield* Effect.forEach(
+        targets,
+        (device) =>
+          sendToDevice({
+            account,
+            accessToken,
+            device,
+            message: { data: { t3_kind: WIDGET_REFRESH_PUSH_KIND } },
+          }),
+        { concurrency: 4, discard: true },
+      );
+    },
+    Effect.catchCause((cause) =>
+      Effect.logWarning("widget refresh push failed", { cause: Cause.pretty(cause) }),
+    ),
+  );
 
   const notifyThread: FcmPushSink["Service"]["notifyThread"] = (threadId) =>
     notifyThreadUnsafe(threadId).pipe(
@@ -252,6 +302,11 @@ const make = Effect.gen(function* () {
       account
         ? "self-hosted push notifications enabled"
         : "self-hosted push notifications standby; no FCM service account configured",
+    );
+    yield* Stream.fromQueue(widgetRefreshes).pipe(
+      Stream.debounce(WIDGET_REFRESH_DEBOUNCE),
+      Stream.runForEach(refreshWidgets),
+      Effect.forkScoped,
     );
     yield* Effect.forkScoped(
       Stream.runForEach(threads.streamDomainEvents, (event) => {

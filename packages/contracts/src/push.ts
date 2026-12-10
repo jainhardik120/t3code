@@ -16,6 +16,8 @@ export const PushNotificationPreferences = Schema.Struct({
   notifyOnInput: Schema.Boolean,
   notifyOnCompletion: Schema.Boolean,
   notifyOnFailure: Schema.Boolean,
+  /** The install has home-screen widgets and refreshes them on a silent push. */
+  refreshWidgets: Schema.optionalKey(Schema.Boolean),
 });
 export type PushNotificationPreferences = typeof PushNotificationPreferences.Type;
 

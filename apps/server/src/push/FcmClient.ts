@@ -104,10 +104,15 @@ export const mintAccessToken = Effect.fn("FcmClient.mintAccessToken")(function* 
 
 export interface FcmMessage {
   readonly token: string;
-  readonly title: string;
-  readonly body: string;
   readonly data: Record<string, string>;
-  readonly androidChannelId: string;
+  /** Absent for a silent push, which only wakes the app's native code. */
+  readonly alert?: {
+    readonly title: string;
+    readonly body: string;
+    readonly androidChannelId: string;
+    /** Alerts with the same tag replace each other in the notification shade. */
+    readonly tag: string;
+  };
 }
 
 export interface FcmSendResult {
@@ -123,6 +128,7 @@ export const sendMessage = Effect.fn("FcmClient.sendMessage")(function* (input: 
   readonly projectId: string;
   readonly message: FcmMessage;
 }): Effect.fn.Return<FcmSendResult, FcmError, HttpClient.HttpClient> {
+  const { alert } = input.message;
   const url = `https://fcm.googleapis.com/v1/projects/${input.projectId}/messages:send`;
   const httpClient = yield* HttpClient.HttpClient;
   const response = yield* HttpClientRequest.post(url).pipe(
@@ -130,17 +136,16 @@ export const sendMessage = Effect.fn("FcmClient.sendMessage")(function* (input: 
     HttpClientRequest.bodyJson({
       message: {
         token: input.message.token,
-        notification: {
-          title: input.message.title,
-          body: input.message.body,
-        },
         data: input.message.data,
-        android: {
-          priority: "high",
-          notification: {
-            channel_id: input.message.androidChannelId,
-          },
-        },
+        ...(alert === undefined
+          ? { android: { priority: "normal", collapse_key: input.message.data.t3_kind } }
+          : {
+              notification: { title: alert.title, body: alert.body },
+              android: {
+                priority: "high",
+                notification: { channel_id: alert.androidChannelId, tag: alert.tag },
+              },
+            }),
       },
     }),
     Effect.flatMap(httpClient.execute),
