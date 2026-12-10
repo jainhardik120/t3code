@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - the home path is only shortened for display.
+import * as NodeOS from "node:os";
+
 import type { OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
 import type { AgentAwarenessPhase } from "@t3tools/shared/agentAwareness";
 import * as Effect from "effect/Effect";
@@ -8,14 +11,18 @@ import * as SqlClient from "effect/sql/SqlClient";
 const DETAIL_MAX_LENGTH = 240;
 
 const PLAIN_TEXT_RULES: ReadonlyArray<readonly [RegExp, string]> = [
-  [/```[^\n]*\n?/g, ""],
+  // Code blocks and tables do not survive a notification's proportional, wrapped text.
+  [/^\s*(```|~~~)[\s\S]*?(?:^\s*\1\s*$|$(?![\s\S]))/gm, ""],
+  [/^\s*\|.*$/gm, ""],
   [/!?\[([^\]]*)\]\([^)]*\)/g, "$1"],
-  [/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+)/gm, ""],
+  [/^\s{0,3}(?:#{1,6}\s+|>\s?)/gm, ""],
+  [/^\s*[-*+]\s+/gm, "• "],
   [/(\*\*|__|`)(.+?)\1/g, "$2"],
-  [/\s+/g, " "],
+  [/[^\S\n]+/g, " "],
+  [/\s*\n\s*/g, "\n"],
 ];
 
-/** Markdown as one short plain line; notifications render neither markup nor long text. */
+/** Markdown as short plain lines; notifications render neither markup nor long text. */
 export function plainExcerpt(text: string, maxLength = DETAIL_MAX_LENGTH): string {
   const plain = PLAIN_TEXT_RULES.reduce(
     (value, [pattern, replacement]) => value.replace(pattern, replacement),
@@ -55,7 +62,8 @@ export function buildPushContent(input: {
   readonly status: string;
   readonly detail: string | null;
 }): { readonly title: string; readonly body: string } {
-  const detail = input.detail === null ? "" : plainExcerpt(input.detail);
+  const detail =
+    input.detail === null ? "" : plainExcerpt(input.detail.replaceAll(NodeOS.homedir(), "~"));
   return {
     title: input.threadTitle,
     body: `${detail === "" ? input.status : `${input.status}: ${detail}`}\n${input.projectTitle}`,

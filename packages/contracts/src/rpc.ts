@@ -439,6 +439,8 @@ import {
   ProviderConsumeResetCreditResult,
 } from "./providerUsageLimits.ts";
 import {
+  PushIssueWidgetTokenInput,
+  PushIssueWidgetTokenResult,
   PushRegisterTokenInput,
   PushRegisterTokenResult,
   PushRegistrationError,
@@ -712,6 +714,7 @@ export const WS_METHODS = {
   // Self-hosted push notification methods
   pushRegisterToken: "push.registerToken",
   pushUnregisterToken: "push.unregisterToken",
+  pushIssueWidgetToken: "push.issueWidgetToken",
 
   chatgptGetOverview: "chatgpt.getOverview",
   chatgptListConversations: "chatgpt.listConversations",
@@ -2796,6 +2799,12 @@ const WsPushUnregisterTokenRpc = Rpc.make(WS_METHODS.pushUnregisterToken, {
   error: Schema.Union([PushRegistrationError, EnvironmentAuthorizationError]),
 });
 
+const WsPushIssueWidgetTokenRpc = Rpc.make(WS_METHODS.pushIssueWidgetToken, {
+  payload: PushIssueWidgetTokenInput,
+  success: PushIssueWidgetTokenResult,
+  error: Schema.Union([PushRegistrationError, EnvironmentAuthorizationError]),
+});
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -3079,6 +3088,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetThreadUsageCostRpc,
   WsPushRegisterTokenRpc,
   WsPushUnregisterTokenRpc,
+  WsPushIssueWidgetTokenRpc,
   WsChatgptGetOverviewRpc,
   WsChatgptListConversationsRpc,
   WsChatgptGetConversationRpc,

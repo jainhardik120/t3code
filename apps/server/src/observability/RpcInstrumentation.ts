@@ -296,6 +296,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.chatgptSend]: "server",
   [WS_METHODS.pushRegisterToken]: "push",
   [WS_METHODS.pushUnregisterToken]: "push",
+  [WS_METHODS.pushIssueWidgetToken]: "push",
 } as const satisfies Readonly<Record<WsRpcMethod, string>>;
 
 const RPC_SPAN_PREFIX = "ws.rpc";

@@ -75,7 +75,21 @@ The credentials live in the server's encrypted secret store, not in the repo.
 1. Install the Android build and pair it to your server (see
    [Remote Access](./remote-access.md)).
 2. Grant the notification permission when prompted (Android 13+).
-3. Start an agent run. When it needs approval/input or finishes, you get a push.
+3. Start an agent run. When it needs approval/input or finishes, you get a push
+   naming the thread, with the question, command, reply or error behind it. That
+   text passes through Google's push service.
+
+## Home-screen widgets
+
+Add these from your launcher's widget list after pairing the app:
+
+- **Server status** shows CPU, memory, swap and disk on your first server.
+- **Active threads** lists threads that need you, are working, run a background
+  task, or are idle with their agent process still running. Tap one to open it.
+
+They refresh when an agent starts, stops or needs you, when you open or leave
+the app, and at least every 15 minutes. Tap the arrow to refresh now. They use
+a read-only sign-in of their own, listed as **Home-screen widgets** under Connections.
 
 ## Troubleshooting
 

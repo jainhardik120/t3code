@@ -23,5 +23,10 @@ export function createPushEnvironmentAtoms<R, E>(
       tag: WS_METHODS.pushUnregisterToken,
       scheduler,
     }),
+    issueWidgetToken: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:push:issue-widget-token",
+      tag: WS_METHODS.pushIssueWidgetToken,
+      scheduler,
+    }),
   };
 }

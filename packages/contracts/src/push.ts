@@ -49,6 +49,18 @@ export const PushUnregisterTokenResult = Schema.Struct({
 });
 export type PushUnregisterTokenResult = typeof PushUnregisterTokenResult.Type;
 
+export const PushIssueWidgetTokenInput = Schema.Struct({
+  deviceId: TrimmedNonEmptyString,
+});
+export type PushIssueWidgetTokenInput = typeof PushIssueWidgetTokenInput.Type;
+
+/** A read-only credential for one install's home-screen widgets, which run without the app. */
+export const PushIssueWidgetTokenResult = Schema.Struct({
+  token: Schema.String,
+  expiresAt: Schema.DateTimeUtc,
+});
+export type PushIssueWidgetTokenResult = typeof PushIssueWidgetTokenResult.Type;
+
 export class PushRegistrationError extends Schema.TaggedError<PushRegistrationError>()(
   "PushRegistrationError",
   {

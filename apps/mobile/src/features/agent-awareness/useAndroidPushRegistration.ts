@@ -82,6 +82,7 @@ export function useAndroidPushRegistration(): void {
               notifyOnInput: true,
               notifyOnCompletion: true,
               notifyOnFailure: true,
+              refreshWidgets: true,
             },
           },
         });

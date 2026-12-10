@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <color name="t3_widget_background">#FFFFFF</color>
+  <color name="t3_widget_text">#18181B</color>
+  <color name="t3_widget_text_secondary">#71717A</color>
+  <color name="t3_widget_track">#E9E9EB</color>
+  <color name="t3_widget_blue">#2563EB</color>
+  <color name="t3_widget_amber">#D97706</color>
+  <color name="t3_widget_red">#DC2626</color>
+  <color name="t3_widget_violet">#7C3AED</color>
+  <color name="t3_widget_green">#16A34A</color>
+</resources>

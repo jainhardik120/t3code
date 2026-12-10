@@ -165,6 +165,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.cloudInstallRelayClient]: AuthRelayWriteScope,
   [WS_METHODS.pushRegisterToken]: AuthOrchestrationReadScope,
   [WS_METHODS.pushUnregisterToken]: AuthOrchestrationReadScope,
+  [WS_METHODS.pushIssueWidgetToken]: AuthOrchestrationReadScope,
   [WS_METHODS.pullRequestsList]: AuthOrchestrationReadScope,
   [WS_METHODS.pullRequestsListStats]: AuthOrchestrationReadScope,
   [WS_METHODS.pullRequestsFilterOptions]: AuthOrchestrationReadScope,

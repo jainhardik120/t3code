@@ -150,6 +150,7 @@ import {
 import { RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
+import * as widgetTokens from "./push/widgetTokens.ts";
 import * as PushDevices from "./persistence/PushDevices.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ServerConfig from "./config.ts";
@@ -3856,6 +3857,13 @@ export const layerWsRpc = (
                   message:
                     cause instanceof Error ? cause.message : "Failed to unregister push token.",
                 }),
+            ),
+          ),
+        [WS_METHODS.pushIssueWidgetToken]: (input) =>
+          widgetTokens.issue(input).pipe(
+            Effect.provideService(EnvironmentAuth.EnvironmentAuth, serverAuth),
+            Effect.mapError(
+              () => new PushRegistrationError({ message: "Failed to issue a widget token." }),
             ),
           ),
         [WS_METHODS.serverReportClientActivity]: (input, metadata) =>
