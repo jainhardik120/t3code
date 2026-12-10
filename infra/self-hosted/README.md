@@ -65,22 +65,12 @@ makes `git tag` demand a message and a signing key.)
 
 ### Conflict rules that keep recurring
 
-**Migrations — the live database is the authority.** Ours (`035_PushDevices`) and
-upstream's collide because both claim the next free id. The applied ledger wins:
-
-```
-sqlite3 ~/.t3/userdata/state.sqlite \
-  'select migration_id, name from effect_sql_migrations order by migration_id desc limit 5;'
-```
-
-Any `(id, name)` pair already in that table must keep **both** its id and its name
-— renumbering an applied migration means the runner sees an unapplied id and
-re-runs it against a schema that already has the change. Renumber the _incoming_
-upstream migration to the next free id instead. As of `36|ProjectionThreadTitleRegeneration`,
-every upstream migration is effectively offset by +1 from its upstream number.
-Renumbering touches four places: the file name under
-`apps/server/src/persistence/Migrations/`, its `.test.ts` sibling, the import and
-the record entry in `apps/server/src/persistence/Migrations.ts`.
+**Migrations — upstream's, unchanged.** Take `origin/main`'s
+`apps/server/src/persistence/Migrations.ts` and `Migrations/` as they are, plus the
+one `prepareSelfHostedMigrations()` call at the top of `runMigrations`. Local tables
+(`push_devices`) are created in `selfHostedMigrations.ts`, outside upstream's numbered
+history. Builds before 2026-12-11 recorded `PushDevices` as id 35 and shifted every
+later upstream id up by one; that file renumbers such a database when it starts.
 
 **Registries take both sides.** These files are lists, not either/or choices —
 conflicts in them almost always resolve to "keep ours _and_ theirs":
@@ -97,7 +87,7 @@ never touches:
 ```
 apps/server/src/push/                     packages/contracts/src/push.ts
 apps/server/src/persistence/PushDevices*  packages/client-runtime/src/state/push.ts
-apps/server/src/persistence/Migrations/035_PushDevices.ts
+apps/server/src/persistence/{PushDevicesSchema,selfHostedMigrations}.ts
 apps/server/src/cli/push.ts               apps/mobile/src/state/push.ts
 apps/mobile/src/features/agent-awareness/{notificationPermissions,notificationSetup,useAndroidPushRegistration}.ts
 docs/user/push-notifications.md
@@ -121,9 +111,7 @@ GIT_CONFIG_GLOBAL=/dev/null vp run --filter t3 test        # server suite
 `GIT_CONFIG_GLOBAL=/dev/null` matters on this host: `~/.gitconfig` sets a global
 `core.hooksPath`, which overrides the per-repo hooks that `GitManager.test.ts`
 installs into its temp repos — so two hook-rejection tests fail for reasons that
-have nothing to do with your merge. Renumbering also breaks any migration test
-that hardcodes ids (`runMigrations({ toMigrationInclusive: N })`); bump those by
-the same offset as the file.
+have nothing to do with your merge.
 
 ## Step 2 — release
 
@@ -298,6 +286,10 @@ incomplete or already live. Rolling back twice returns you to where you started.
 `release.sh` performs the same rollback automatically when a new release fails
 its health check, and only reports success once the service answers on
 `$T3_HEALTH_URL`. Pruning never removes the live release or its rollback target.
+
+Rolling back to a build from before 2026-12-11 also renumbers the database's migrations
+for it. The first release after that date backs the database up first, under
+`~/.local/share/t3code/database-backups/`.
 
 Note that rollback does **not** revert database migrations. A release that ran a
 new migration and then got rolled back leaves the schema ahead of the code; that's

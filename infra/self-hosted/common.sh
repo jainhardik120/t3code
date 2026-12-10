@@ -9,7 +9,10 @@ RELEASES_DIR="$DEPLOY_ROOT/releases"
 CURRENT_LINK="$DEPLOY_ROOT/current"
 SERVICE="${T3_SERVICE:-t3code}"
 HEALTH_URL="${T3_HEALTH_URL:-http://127.0.0.1:3773/}"
-HEALTH_ATTEMPTS="${T3_HEALTH_ATTEMPTS:-30}"
+# Five minutes: the first start after a sync may migrate a multi-gigabyte database.
+HEALTH_ATTEMPTS="${T3_HEALTH_ATTEMPTS:-150}"
+DATABASE="${T3_DATABASE:-$HOME/.t3/userdata/statev2.sqlite}"
+DATABASE_BACKUPS="$DEPLOY_ROOT/database-backups"
 KEEP_RELEASES="${T3_KEEP_RELEASES:-3}"
 
 say() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
@@ -133,6 +136,36 @@ wait_for_idle_agents() {
   done
 }
 
+# Builds before 2026-12-11 recorded PushDevices as migration 35, so their later ids sit one above
+# upstream's; newer builds use upstream's ids and renumber the database when they start. An older
+# build refuses the renumbered database, so undo it first. A backup is kept before the one-way step.
+match_database_to() {
+  local release="$1" offset
+  [ -f "$DATABASE" ] || return 0
+  offset="$(sqlite3 "file:$DATABASE?mode=ro" \
+    "SELECT count(*) FROM effect_sql_migrations WHERE migration_id = 35 AND name = 'PushDevices'")"
+  if grep -rqs --include='*.mjs' prepareSelfHostedMigrations "$release/dist"; then
+    [ "$offset" = 1 ] || return 0
+    local backup="$DATABASE_BACKUPS/statev2-before-$(basename "$release").sqlite"
+    say "Backing up the database to $backup"
+    mkdir -p "$DATABASE_BACKUPS"
+    systemctl --user stop "$SERVICE"
+    rm -f "$backup"
+    sqlite3 "$DATABASE" ".backup '$backup'"
+  else
+    [ "$offset" = 0 ] || return 0
+    say "Renumbering the database's migrations for the older release"
+    systemctl --user stop "$SERVICE"
+    sqlite3 -bail "$DATABASE" <<'SQL'
+BEGIN IMMEDIATE;
+UPDATE effect_sql_migrations SET migration_id = -migration_id - 1 WHERE migration_id >= 35;
+UPDATE effect_sql_migrations SET migration_id = -migration_id WHERE migration_id < 0;
+INSERT INTO effect_sql_migrations (migration_id, name) VALUES (35, 'PushDevices');
+COMMIT;
+SQL
+  fi
+}
+
 # activate <release-dir> — swap, restart, health check, roll back on failure.
 activate() {
   local target="$1"
@@ -147,6 +180,7 @@ activate() {
   fi
 
   say "Pointing current -> $target and restarting $SERVICE"
+  match_database_to "$target"
   point_current_at "$target"
   systemctl --user restart "$SERVICE"
 
@@ -168,6 +202,7 @@ activate() {
   fi
 
   warn "rolling back to $(basename "$previous")"
+  match_database_to "$previous"
   point_current_at "$previous"
   systemctl --user restart "$SERVICE"
 

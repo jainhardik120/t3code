@@ -54,12 +54,8 @@ Merge stopped on conflicts. Resolve them by hand, then:
     git add -A && git commit --no-edit
 
 Conflict rules that keep recurring (details in infra/self-hosted/README.md):
-  * Migrations — an id already applied in the live DB keeps its id AND name.
-    Check with:
-      sqlite3 ~/.t3/userdata/state.sqlite \
-        'select migration_id, name from effect_sql_migrations order by migration_id desc limit 5;'
-    Renumber the INCOMING upstream migration to the next free id, and update
-    apps/server/src/persistence/Migrations.ts plus the file name and test.
+  * Migrations — take upstream's files and ids unchanged. Local tables belong in
+    apps/server/src/persistence/selfHostedMigrations.ts, not the numbered list.
   * Take both sides on registries (ws.ts handlers, RpcAuthorization.ts,
     assembleThreadObject, Stack.tsx, ThreadFeed.tsx) — these are lists, not
     either/or choices.
