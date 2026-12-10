@@ -1,6 +1,6 @@
+/* oxlint-disable t3code/no-untranslated-copy -- self-hosted feature, English only */
 import { useNavigate } from "@tanstack/react-router";
 import { useAtom, useAtomSet } from "@effect/atom-react";
-import { SearchIcon } from "lucide-react";
 import { useState } from "react";
 
 import { isElectron } from "../../env";
@@ -36,13 +36,13 @@ function ChatRow({
       type="button"
       onClick={onClick}
       className={cn(
-        "w-full rounded-md px-2 py-1.5 text-left transition-colors hover:bg-sidebar-accent",
-        active && "bg-sidebar-accent",
+        "w-full rounded-md px-2 py-1.5 text-left transition-colors hover:bg-sidebar-row-hover",
+        active && "bg-sidebar-row-selected",
       )}
     >
       <div className="flex items-baseline justify-between gap-2">
         <span className="truncate text-sm text-sidebar-foreground">{title}</span>
-        {time && <span className="shrink-0 text-[10px] text-muted-foreground">{time}</span>}
+        {time && <span className="shrink-0 text-3xs text-muted-foreground">{time}</span>}
       </div>
       {subtitle && (
         <span className="mt-0.5 block truncate text-xs text-muted-foreground">{subtitle}</span>
@@ -94,9 +94,8 @@ export function ChatGptSidebar() {
     <>
       <SidebarChromeHeader isElectron={isElectron} />
       <ChatModeToggle />
-      <div className="px-[var(--sidebar-content-inset)] pt-2">
-        <div className="relative">
-          <SearchIcon className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+      <div className="px-2 pt-2">
+        <div>
           <Input
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
@@ -104,12 +103,11 @@ export function ChatGptSidebar() {
               if (event.key === "Enter") setQuery(draft.trim());
             }}
             placeholder="Search chats…"
-            className="h-8 pl-8 text-sm"
             aria-label="Search ChatGPT history"
           />
         </div>
         {account && status && (
-          <p className="mt-1.5 truncate text-[11px] text-muted-foreground">
+          <p className="mt-1.5 truncate text-2xs text-muted-foreground">
             {account.email} ·{" "}
             {status.detailedConversations < status.conversations
               ? `loaded ${status.detailedConversations.toLocaleString()}/${status.conversations.toLocaleString()} chats`
@@ -117,27 +115,29 @@ export function ChatGptSidebar() {
           </p>
         )}
       </div>
-      <SidebarContent className="px-[var(--sidebar-content-inset)] py-2">
-        {query.length > 0 && search.waiting && search.results === null && (
-          <p className="px-2 py-1 text-xs text-muted-foreground">Searching…</p>
-        )}
-        {query.length > 0 && search.results && search.results.hits.length === 0 && (
-          <p className="px-2 py-1 text-xs text-muted-foreground">No matches.</p>
-        )}
-        {query.length === 0 && browse.page === null && (
-          <p className="px-2 py-1 text-xs text-muted-foreground">Loading chats…</p>
-        )}
-        <div className="flex flex-col gap-0.5">
-          {rows.map((row) => (
-            <ChatRow
-              key={row.key}
-              title={row.title}
-              subtitle={row.subtitle}
-              time={row.time}
-              active={row.id === selectedId}
-              onClick={() => open(row.id, row.messageId)}
-            />
-          ))}
+      <SidebarContent>
+        <div className="px-2 py-2">
+          {query.length > 0 && search.waiting && search.results === null && (
+            <p className="px-2 py-1 text-xs text-muted-foreground">Searching…</p>
+          )}
+          {query.length > 0 && search.results && search.results.hits.length === 0 && (
+            <p className="px-2 py-1 text-xs text-muted-foreground">No matches.</p>
+          )}
+          {query.length === 0 && browse.page === null && (
+            <p className="px-2 py-1 text-xs text-muted-foreground">Loading chats…</p>
+          )}
+          <div className="flex flex-col gap-0.5">
+            {rows.map((row) => (
+              <ChatRow
+                key={row.key}
+                title={row.title}
+                subtitle={row.subtitle}
+                time={row.time}
+                active={row.id === selectedId}
+                onClick={() => open(row.id, row.messageId)}
+              />
+            ))}
+          </div>
         </div>
       </SidebarContent>
     </>

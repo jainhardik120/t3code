@@ -2,7 +2,6 @@
 import * as NodeCrypto from "node:crypto";
 
 import * as Clock from "effect/Clock";
-import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
@@ -10,10 +9,10 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 const DEFAULT_TOKEN_URI = "https://oauth2.googleapis.com/token";
 const FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging";
 
-export class FcmError extends Data.TaggedError("FcmError")<{
-  readonly message: string;
-  readonly cause?: unknown;
-}> {}
+export class FcmError extends Schema.TaggedError<FcmError>()("FcmError", {
+  message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
+}) {}
 
 // Minimal view of a Google service-account JSON; only the fields required to
 // mint an FCM HTTP v1 access token.
@@ -79,30 +78,29 @@ export interface FcmAccessToken {
   readonly expiresAtMs: number;
 }
 
-export const mintAccessToken = (
+export const mintAccessToken = Effect.fn("FcmClient.mintAccessToken")(function* (
   account: FcmServiceAccount,
-): Effect.Effect<FcmAccessToken, FcmError, HttpClient.HttpClient> =>
-  Effect.gen(function* () {
-    const nowMs = yield* Clock.currentTimeMillis;
-    const assertion = yield* Effect.try({
-      try: () => signServiceAccountJwt(account, Math.floor(nowMs / 1_000)),
-      catch: (cause) => new FcmError({ message: "Failed to sign FCM service-account JWT.", cause }),
-    });
-    const httpClient = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
-    const response = yield* HttpClientRequest.post(account.tokenUri).pipe(
-      HttpClientRequest.bodyUrlParams({
-        grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
-        assertion,
-      }),
-      httpClient.execute,
-      Effect.flatMap(HttpClientResponse.schemaBodyJson(GoogleTokenResponse)),
-      Effect.mapError((cause) => new FcmError({ message: "FCM token exchange failed.", cause })),
-    );
-    return {
-      accessToken: response.access_token,
-      expiresAtMs: nowMs + response.expires_in * 1_000,
-    };
+): Effect.fn.Return<FcmAccessToken, FcmError, HttpClient.HttpClient> {
+  const nowMs = yield* Clock.currentTimeMillis;
+  const assertion = yield* Effect.try({
+    try: () => signServiceAccountJwt(account, Math.floor(nowMs / 1_000)),
+    catch: (cause) => new FcmError({ message: "Failed to sign FCM service-account JWT.", cause }),
   });
+  const httpClient = (yield* HttpClient.HttpClient).pipe(HttpClient.filterStatusOk);
+  const response = yield* HttpClientRequest.post(account.tokenUri).pipe(
+    HttpClientRequest.bodyUrlParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      assertion,
+    }),
+    httpClient.execute,
+    Effect.flatMap(HttpClientResponse.schemaBodyJson(GoogleTokenResponse)),
+    Effect.mapError((cause) => new FcmError({ message: "FCM token exchange failed.", cause })),
+  );
+  return {
+    accessToken: response.access_token,
+    expiresAtMs: nowMs + response.expires_in * 1_000,
+  };
+});
 
 export interface FcmMessage {
   readonly token: string;
@@ -120,39 +118,38 @@ export interface FcmSendResult {
   readonly unregistered: boolean;
 }
 
-export const sendMessage = (input: {
+export const sendMessage = Effect.fn("FcmClient.sendMessage")(function* (input: {
   readonly accessToken: string;
   readonly projectId: string;
   readonly message: FcmMessage;
-}): Effect.Effect<FcmSendResult, FcmError, HttpClient.HttpClient> =>
-  Effect.gen(function* () {
-    const url = `https://fcm.googleapis.com/v1/projects/${input.projectId}/messages:send`;
-    const httpClient = yield* HttpClient.HttpClient;
-    const response = yield* HttpClientRequest.post(url).pipe(
-      HttpClientRequest.bearerToken(input.accessToken),
-      HttpClientRequest.bodyJson({
-        message: {
-          token: input.message.token,
+}): Effect.fn.Return<FcmSendResult, FcmError, HttpClient.HttpClient> {
+  const url = `https://fcm.googleapis.com/v1/projects/${input.projectId}/messages:send`;
+  const httpClient = yield* HttpClient.HttpClient;
+  const response = yield* HttpClientRequest.post(url).pipe(
+    HttpClientRequest.bearerToken(input.accessToken),
+    HttpClientRequest.bodyJson({
+      message: {
+        token: input.message.token,
+        notification: {
+          title: input.message.title,
+          body: input.message.body,
+        },
+        data: input.message.data,
+        android: {
+          priority: "high",
           notification: {
-            title: input.message.title,
-            body: input.message.body,
-          },
-          data: input.message.data,
-          android: {
-            priority: "high",
-            notification: {
-              channel_id: input.message.androidChannelId,
-            },
+            channel_id: input.message.androidChannelId,
           },
         },
-      }),
-      Effect.flatMap(httpClient.execute),
-      Effect.mapError((cause) => new FcmError({ message: "FCM send request failed.", cause })),
-    );
-    const status = response.status;
-    return {
-      ok: status >= 200 && status < 300,
-      status,
-      unregistered: status === 404,
-    };
-  });
+      },
+    }),
+    Effect.flatMap(httpClient.execute),
+    Effect.mapError((cause) => new FcmError({ message: "FCM send request failed.", cause })),
+  );
+  const status = response.status;
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    unregistered: status === 404,
+  };
+});

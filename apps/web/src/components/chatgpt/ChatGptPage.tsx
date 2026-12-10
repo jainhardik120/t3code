@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-untranslated-copy -- self-hosted feature, English only */
 import { useAtomValue } from "@effect/atom-react";
 import { Loader2Icon, MessageSquareTextIcon, SendIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -17,7 +18,7 @@ import { Input } from "../ui/input";
 import { ScrollArea } from "../ui/scroll-area";
 import { SidebarInset } from "../ui/sidebar";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
-import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../../workspaceTitlebar";
+import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { formatChatTime } from "./chatgptFormat";
 
 const ROLE_LABEL: Record<string, string> = {
@@ -79,7 +80,11 @@ function Composer({ conversationId }: { readonly conversationId: string | null }
           )}
           aria-label="Send"
         >
-          {streaming ? <Loader2Icon className="size-4 animate-spin" /> : <SendIcon className="size-4" />}
+          {streaming ? (
+            <Loader2Icon className="size-4 animate-spin" />
+          ) : (
+            <SendIcon className="size-4" />
+          )}
         </button>
       </form>
       {error && <p className="mx-auto mt-1.5 max-w-3xl text-xs text-destructive">{error}</p>}
@@ -107,14 +112,14 @@ function MessageTurn({
   return (
     <div {...(domId ? { id: domId } : {})} className="group flex flex-col gap-1.5">
       <div className="flex items-center gap-2">
-        <span className="text-xs font-medium text-muted-foreground">{ROLE_LABEL[role] ?? role}</span>
-        {time && <span className="text-[10px] text-muted-foreground">· {time}</span>}
+        <span className="text-xs font-medium text-muted-foreground">
+          {ROLE_LABEL[role] ?? role}
+        </span>
+        {time && <span className="text-3xs text-muted-foreground">· {time}</span>}
         {content.length > 0 && (
-          <MessageCopyButton
-            text={content}
-            variant="ghost"
-            className="ml-auto opacity-0 transition-opacity group-hover:opacity-100"
-          />
+          <div className="ml-auto opacity-0 transition-opacity group-hover:opacity-100">
+            <MessageCopyButton text={content} variant="ghost" />
+          </div>
         )}
       </div>
       <div
@@ -156,8 +161,10 @@ function PendingTurns({
         contextConversationId === pending.conversationId);
 
   // Follow the reply as it streams.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the DOM as streamed text grows it
   useEffect(() => {
     if (relevant) anchorRef.current?.scrollIntoView({ block: "end" });
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- each delta grows the content to follow
   }, [relevant, pending?.assistantText]);
 
   if (pending === null || !relevant) return null;
@@ -177,6 +184,7 @@ function ConversationView({ conversationId }: { readonly conversationId: string 
   const targetMessageId = useAtomValue(targetMessageIdAtom);
 
   // When opened from a search hit, scroll the matched message into view.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the DOM once the message exists
   useEffect(() => {
     if (detail === null || targetMessageId === null) return;
     const el = document.getElementById(messageDomId(targetMessageId));
@@ -185,7 +193,9 @@ function ConversationView({ conversationId }: { readonly conversationId: string 
 
   if (error) return <p className="p-6 text-sm text-destructive">{error}</p>;
   if (detail === null) {
-    return <p className="p-6 text-sm text-muted-foreground">{waiting ? "Opening…" : "Not found."}</p>;
+    return (
+      <p className="p-6 text-sm text-muted-foreground">{waiting ? "Opening…" : "Not found."}</p>
+    );
   }
   const lastUserText =
     [...detail.messages].reverse().find((m) => m.role === "user")?.content ?? null;
@@ -215,19 +225,14 @@ export function ChatGptPage() {
     conversationId === null && pending !== null && pending.targetConversationId === null;
 
   return (
-    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none bg-background text-foreground isolate">
+    <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none isolate">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground">
         {!isElectron && (
-          <header
-            className={cn(
-              "workspace-topbar px-3 transition-[padding-left] duration-200 ease-linear motion-reduce:transition-none sm:px-5",
-              COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
-            )}
-          >
+          <WorkspacePageHeader>
             <WorkspaceBreadcrumb ariaLabel="ChatGPT breadcrumb">
               <WorkspaceBreadcrumbItem current>{title}</WorkspaceBreadcrumbItem>
             </WorkspaceBreadcrumb>
-          </header>
+          </WorkspacePageHeader>
         )}
 
         {conversationId === null ? (
@@ -241,7 +246,9 @@ export function ChatGptPage() {
             ) : (
               <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center text-muted-foreground">
                 <MessageSquareTextIcon className="size-10 opacity-50" />
-                <p className="text-sm">Pick a conversation from the sidebar, or start a new one below.</p>
+                <p className="text-sm">
+                  Pick a conversation from the sidebar, or start a new one below.
+                </p>
               </div>
             )}
             <Composer conversationId={null} />

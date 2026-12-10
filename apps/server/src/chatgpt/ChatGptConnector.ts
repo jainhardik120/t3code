@@ -1,9 +1,9 @@
 // Client to the local ChatGPT connector daemon over its Unix socket. Each call opens a
 // short-lived client, so the service stays stateless.
 import * as Context from "effect/Context";
-import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import type * as RpcClientError from "effect/rpc/RpcClientError";
@@ -21,10 +21,10 @@ import {
 } from "./connectorProtocol.ts";
 
 /** Any failure reaching or talking to the connector daemon. */
-export class ChatGptConnectorError extends Data.TaggedError("ChatGptConnectorError")<{
-  readonly detail: string;
-  readonly cause?: unknown;
-}> {}
+export class ChatGptConnectorError extends Schema.TaggedError<ChatGptConnectorError>()(
+  "ChatGptConnectorError",
+  { detail: Schema.String, cause: Schema.optional(Schema.Defect()) },
+) {}
 
 const connectorSocketPath = (): string => {
   const home = process.env.HOME ?? ".";

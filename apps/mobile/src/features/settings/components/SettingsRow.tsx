@@ -1,4 +1,4 @@
-import { useNavigation, useRoute } from "@react-navigation/native";
+import { CommonActions, useNavigation, useRoute } from "@react-navigation/native";
 import { use, type ComponentProps } from "react";
 import { Platform } from "react-native";
 
@@ -37,7 +37,8 @@ export function SettingsRow(props: {
   const onPress = () => {
     if (props.target) {
       if (inList) openSettings(navigation, props.target);
-      else navigation.navigate(props.target);
+      // Past 25 targets, TypeScript cannot match the union against navigate's overloads.
+      else navigation.dispatch(CommonActions.navigate(props.target));
     } else if (props.fullScreenTarget) {
       navigation.navigate(props.fullScreenTarget);
     } else {
@@ -53,7 +54,7 @@ export function SettingsRow(props: {
         accessibilityState={{ disabled: Boolean(props.disabled), selected }}
         disabled={props.disabled}
         onPress={onPress}
-        className={cn("rounded-2xl", selected && "bg-subtle-strong")}
+        className={cn("rounded-2xl", selected && "bg-thread-selected")}
       >
         <ListRowLayout {...content} />
       </RowPressable>

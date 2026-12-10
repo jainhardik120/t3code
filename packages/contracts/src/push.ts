@@ -2,11 +2,8 @@ import * as Schema from "effect/Schema";
 
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 
-// Self-hosted push notifications. Unlike the hosted relay path (relay.ts,
-// iOS/APNs only), this lets a device register its native push token directly
-// with the server it is paired to, and the server pushes to it via the
-// platform transport (FCM on Android, APNs on iOS). Kept independent of the
-// relay contract so the self-hosted path carries no Clerk/cloud coupling.
+// Self-hosted push: a device registers its native token with the server it is paired to. Kept apart
+// from the relay contract so this path needs no T3 Connect account.
 export const PushDevicePlatform = Schema.Literals(["ios", "android"]);
 export type PushDevicePlatform = typeof PushDevicePlatform.Type;
 

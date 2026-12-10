@@ -1,9 +1,9 @@
 import * as Console from "effect/Console";
-import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import { FileSystem } from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as References from "effect/References";
+import * as Schema from "effect/Schema";
 import { Argument, Command, GlobalFlag } from "effect/cli";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
@@ -13,7 +13,9 @@ import { FCM_SERVICE_ACCOUNT_SECRET } from "../push/config.ts";
 import { parseServiceAccount } from "../push/FcmClient.ts";
 import { authLocationFlags, resolveCliAuthConfig } from "./config.ts";
 
-class PushCliError extends Data.TaggedError("PushCliError")<{ readonly message: string }> {}
+class PushCliError extends Schema.TaggedError<PushCliError>()("PushCliError", {
+  message: Schema.String,
+}) {}
 
 const setFcmCredentialsCommand = Command.make("set-fcm-credentials", {
   ...authLocationFlags,

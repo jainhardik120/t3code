@@ -484,19 +484,22 @@ const make = Effect.fn("makeAgentActivity")(function* () {
       });
     }
     return Option.some(
-      yield* Effect.try(() => process.kill(input.pid, input.signal)).pipe(
+      yield* Effect.try({
+        try: () => process.kill(input.pid, input.signal),
+        catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
+      }).pipe(
         Effect.as({
           pid: input.pid,
           signal: input.signal,
           signaled: true,
           message: Option.none(),
         }),
-        Effect.catch((error) =>
+        Effect.catch((message) =>
           Effect.succeed({
             pid: input.pid,
             signal: input.signal,
             signaled: false,
-            message: Option.some(error.message),
+            message: Option.some(message),
           }),
         ),
       ),

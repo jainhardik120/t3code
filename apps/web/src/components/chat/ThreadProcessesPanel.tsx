@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-untranslated-copy -- self-hosted feature, English only */
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type {

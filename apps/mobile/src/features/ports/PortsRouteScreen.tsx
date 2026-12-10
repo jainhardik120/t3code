@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-untranslated-copy -- Self-hosted screens ship in English only. */
 import { useAtomValue } from "@effect/atom-react";
 import {
   AuthPreviewOperateScope,

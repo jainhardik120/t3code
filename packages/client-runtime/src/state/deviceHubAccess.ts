@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import type { HttpClient } from "effect/http";
 
+import { issueWebSocketTicketWithFallback } from "../authorization/remote.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import type { PreparedConnection } from "../connection/model.ts";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
@@ -20,26 +21,35 @@ export { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts
 
 const TICKET_TIMEOUT_MS = 8_000;
 
-/** A short-lived `media` ticket, minted even for cookie sessions whose cookie stays on T3's origin. */
-export const issueMediaTicket = Effect.fn("clientRuntime.state.issueMediaTicket")(function* (
+/** The media ticket as text, minted even for cookie sessions whose cookie stays on T3's origin. */
+export const issueMediaTicket = (prepared: PreparedConnection) =>
+  mintMediaTicket(prepared).pipe(Effect.map((ticket) => Redacted.value(ticket.ticket)));
+
+/** Reusable across media requests until it expires; only for connections that send credentials. */
+export const mintMediaTicket = Effect.fn("clientRuntime.state.mintMediaTicket")(function* (
   prepared: PreparedConnection,
-): Effect.fn.Return<string, RemoteEnvironmentRequestError, HttpClient.HttpClient> {
+) {
   const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
   const remoteAuthorization = yield* Effect.serviceOption(
     RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
   );
-  const ticket = yield* executeAuthenticatedEnvironmentHttpRequest({
-    prepared,
-    signer,
-    remoteAuthorization,
-    group: "auth",
-    method: "POST",
-    url: (urls) => urls.webSocketTicketFor({ params: { use: "media" } }),
-    timeoutMs: TICKET_TIMEOUT_MS,
-    request: ({ client, headers }) =>
-      client.webSocketTicketFor({ headers, params: { use: "media" } }),
-  });
-  return Redacted.value(ticket.ticket);
+  // Each attempt signs its own URL, so the bare-path fallback carries a matching DPoP proof.
+  return yield* issueWebSocketTicketWithFallback("media", (use) =>
+    executeAuthenticatedEnvironmentHttpRequest({
+      prepared,
+      signer,
+      remoteAuthorization,
+      group: "auth",
+      method: "POST",
+      url: (urls) =>
+        use === undefined ? urls.webSocketTicket() : urls.webSocketTicketFor({ params: { use } }),
+      timeoutMs: TICKET_TIMEOUT_MS,
+      request: ({ client, headers }) =>
+        use === undefined
+          ? client.webSocketTicket({ headers })
+          : client.webSocketTicketFor({ headers, params: { use } }),
+    }),
+  );
 });
 
 export const resolveDeviceHubAccess = Effect.fn("clientRuntime.state.resolveDeviceHubAccess")(
@@ -52,7 +62,12 @@ export const resolveDeviceHubAccess = Effect.fn("clientRuntime.state.resolveDevi
     if (input.prepared.httpAuthorization === null) {
       return { httpBase, wsBase, query: {}, credentials: true };
     }
-    const wsTicket = yield* issueMediaTicket(input.prepared);
-    return { httpBase, wsBase, query: { wsTicket }, credentials: false };
+    const ticket = yield* mintMediaTicket(input.prepared);
+    return {
+      httpBase,
+      wsBase,
+      query: { wsTicket: Redacted.value(ticket.ticket) },
+      credentials: false,
+    };
   },
 );

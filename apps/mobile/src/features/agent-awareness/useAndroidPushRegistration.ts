@@ -22,6 +22,7 @@ export function useAndroidPushRegistration(): void {
   // render or environment-list change.
   const registeredRef = useRef(new Set<string>());
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the native FCM token with each server as it connects
   useEffect(() => {
     if (Platform.OS !== "android") {
       return;

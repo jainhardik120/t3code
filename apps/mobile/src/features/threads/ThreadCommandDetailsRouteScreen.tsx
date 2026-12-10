@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-untranslated-copy -- Self-hosted screens ship in English only. */
 import type { StaticScreenProps } from "@react-navigation/native";
 import {
   buildAgentProcessTree,

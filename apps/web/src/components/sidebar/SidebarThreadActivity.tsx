@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-untranslated-copy -- self-hosted feature, English only */
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { CpuIcon, LoaderCircleIcon, PowerIcon } from "lucide-react";
 

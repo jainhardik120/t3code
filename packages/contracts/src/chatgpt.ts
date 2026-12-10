@@ -1,13 +1,5 @@
-/**
- * ChatGPT connector contract (web ↔ server).
- *
- * The server proxies these to the locally-installed connector daemon over its
- * Unix socket. Ids are plain strings on the wire (the connector brands them
- * internally). When the daemon is absent or unhealthy the calls fail with
- * {@link ChatGptConnectorError} so the UI can degrade gracefully.
- *
- * @module chatgpt
- */
+// The server proxies these to the connector daemon on the host. When it is absent or unhealthy the
+// calls fail with ChatGptConnectorError so the UI can degrade gracefully.
 import * as Schema from "effect/Schema";
 
 import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";

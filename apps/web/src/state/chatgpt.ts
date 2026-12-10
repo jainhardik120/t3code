@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-untranslated-copy -- self-hosted feature, English only */
 // ChatGPT connector state. The connector is one local daemon the server proxies to, so these
 // atoms target the primary environment instead of merging every connected one.
 import { RegistryContext, useAtomSet, useAtomValue } from "@effect/atom-react";

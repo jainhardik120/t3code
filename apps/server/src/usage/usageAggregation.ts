@@ -3,6 +3,8 @@ import type {
   UsageBucket,
   UsageCategoryCost,
   UsageDay,
+  UsageModelFilter,
+  UsageModelSelector,
   UsageProjectBucket,
   UsageResolution,
   UsageSessionBucket,
@@ -10,10 +12,10 @@ import type {
 } from "@t3tools/contracts";
 
 import { EMPTY_TOTALS, type UsageRecord } from "@t3tools/provider-core/server/usage";
-import { cacheSavingsUsd, priceUsage, type RateTable } from "./usagePricing.ts";
+import { lookupRate, priceUsageWithCacheSavings, type RateTable } from "./usagePricing.ts";
 
 // en-CA gives ISO-ordered parts in the requested zone; Date getters are host-local.
-function makeDayFormatter(timeZone: string): (timestampMs: number) => string {
+function makeDayFormatter(timeZone: string): (timestampMs: number) => string | null {
   let format: Intl.DateTimeFormat;
   try {
     format = new Intl.DateTimeFormat("en-CA", {
@@ -33,11 +35,14 @@ function makeDayFormatter(timeZone: string): (timestampMs: number) => string {
   // Cache quarter-hour slots to avoid per-record Intl calls; fixed-offset midnight can split slots and needs exact formatting.
   const days = new Map<number, string | null>();
   return (timestampMs) => {
+    if (!Number.isFinite(timestampMs) || Math.abs(timestampMs) > MAX_DATE_MS) {
+      return null;
+    }
     const slot = Math.floor(timestampMs / QUARTER_HOUR_MS);
     let day = days.get(slot);
     if (day === undefined) {
-      const first = format.format(new Date(slot * QUARTER_HOUR_MS));
-      const last = format.format(new Date((slot + 1) * QUARTER_HOUR_MS - 1));
+      const first = format.format(new Date(Math.max(-MAX_DATE_MS, slot * QUARTER_HOUR_MS)));
+      const last = format.format(new Date(Math.min(MAX_DATE_MS, (slot + 1) * QUARTER_HOUR_MS - 1)));
       day = first === last ? first : null;
       days.set(slot, day);
     }
@@ -45,6 +50,7 @@ function makeDayFormatter(timeZone: string): (timestampMs: number) => string {
   };
 }
 
+const MAX_DATE_MS = 8_640_000_000_000_000;
 const QUARTER_HOUR_MS = 15 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -58,6 +64,7 @@ interface MutableBucket {
   speedPremiumUsd: number;
   records: number;
   unpricedRecords: number;
+  unpricedTokens: number;
   providerReportedRecords: number;
   sessions: Set<string>;
 }
@@ -73,6 +80,7 @@ function emptyBucket(): MutableBucket {
     speedPremiumUsd: 0,
     records: 0,
     unpricedRecords: 0,
+    unpricedTokens: 0,
     providerReportedRecords: 0,
     sessions: new Set<string>(),
   };
@@ -86,20 +94,66 @@ function accumulateTotals(target: MutableBucket["totals"], add: UsageTokenTotals
   target.reasoningTokens += add.reasoningTokens;
 }
 
-/** A project or session rollup: a bucket plus the span of days it covers. */
-interface MutableGroup extends MutableBucket {
-  provider: string;
-  projectPath: string;
-  models: Set<string>;
-  firstDay: string;
-  lastDay: string;
+/** What the project and session rollups need from a record or a pre-aggregated group of them. */
+interface Contribution extends Pick<
+  MutableBucket,
+  | "totals"
+  | "costUsd"
+  | "cacheSavingsUsd"
+  | "records"
+  | "unpricedRecords"
+  | "providerReportedRecords"
+> {}
+
+function emptyContribution(): Contribution {
+  return {
+    totals: { ...EMPTY_TOTALS },
+    costUsd: 0,
+    cacheSavingsUsd: 0,
+    records: 0,
+    unpricedRecords: 0,
+    providerReportedRecords: 0,
+  };
 }
 
-interface GroupContribution {
-  readonly record: UsageRecord;
-  readonly day: string;
-  readonly priced: { readonly costUsd: number; readonly costSource: UsageBucket["costSource"] };
-  readonly savings: number;
+interface RollupSource {
+  readonly day: UsageDay;
+  readonly provider: UsageRecord["provider"];
+  readonly model: string;
+  readonly sessionId: string;
+  readonly projectPath: string;
+}
+
+/** A project or session rollup: usage plus the span of days it covers. */
+interface MutableGroup extends Contribution {
+  readonly provider: UsageRecord["provider"];
+  readonly models: Set<string>;
+  readonly sessions: Set<string>;
+  firstDay: UsageDay;
+  lastDay: UsageDay;
+}
+
+function accumulateContribution(target: Contribution, add: Contribution): void {
+  accumulateTotals(target.totals, add.totals);
+  target.costUsd += add.costUsd;
+  target.cacheSavingsUsd += add.cacheSavingsUsd;
+  target.records += add.records;
+  target.unpricedRecords += add.unpricedRecords;
+  target.providerReportedRecords += add.providerReportedRecords;
+}
+
+function recordContribution(
+  record: UsageRecord,
+  priced: ReturnType<typeof priceUsageWithCacheSavings>,
+): Contribution {
+  return {
+    totals: record.totals,
+    costUsd: priced.costUsd,
+    cacheSavingsUsd: priced.cacheSavingsUsd,
+    records: 1,
+    unpricedRecords: priced.costSource === "unpriced" ? 1 : 0,
+    providerReportedRecords: priced.costSource === "providerReported" ? 1 : 0,
+  };
 }
 
 export interface AggregateOptions {
@@ -109,25 +163,255 @@ export interface AggregateOptions {
   readonly rates: RateTable;
   readonly priceOverrides?: RateTable;
   readonly modelAliases?: ReadonlyMap<string, string>;
+  readonly rateModel?: (provider: UsageRecord["provider"], model: string) => string | undefined;
+  readonly modelFilter?: UsageModelFilter;
   readonly resolution?: UsageResolution;
   readonly sinceTimeMs?: number;
   readonly untilTimeMs?: number;
 }
 
+export function usageTimestampFilter(
+  options: Pick<
+    AggregateOptions,
+    "timeZone" | "sinceDay" | "untilDay" | "sinceTimeMs" | "untilTimeMs"
+  >,
+) {
+  const toDay = makeDayFormatter(options.timeZone);
+  return (timestampMs: number) => {
+    if (options.sinceTimeMs !== undefined && options.untilTimeMs !== undefined) {
+      return timestampMs >= options.sinceTimeMs && timestampMs < options.untilTimeMs;
+    }
+    const day = toDay(timestampMs);
+    return day !== null && day >= options.sinceDay && day <= options.untilDay;
+  };
+}
+
 export function resolveModelAliases(
   aliases: Readonly<Record<string, string>>,
 ): ReadonlyMap<string, string> {
-  const resolved = new Map<string, string>();
-  for (const model of Object.keys(aliases)) {
-    const seen = new Set([model]);
-    let target = aliases[model]!;
-    while (Object.hasOwn(aliases, target) && !seen.has(target)) {
-      seen.add(target);
+  const models = Object.keys(aliases);
+  const memo = new Map<string, string | null>();
+  for (const model of models) {
+    if (memo.has(model)) continue;
+    const path: string[] = [];
+    let target = model;
+    while (Object.hasOwn(aliases, target) && !memo.has(target)) {
+      path.push(target);
+      // Null marks both the active walk and paths that end in a cycle.
+      memo.set(target, null);
       target = aliases[target]!;
     }
-    if (!Object.hasOwn(aliases, target)) resolved.set(model, target);
+    const terminal = Object.hasOwn(aliases, target) ? (memo.get(target) ?? null) : target;
+    for (const alias of path) memo.set(alias, terminal);
+  }
+
+  const resolved = new Map<string, string>();
+  for (const model of models) {
+    const target = memo.get(model);
+    if (target !== null && target !== undefined) resolved.set(model, target);
   }
   return resolved;
+}
+
+/** Matches original IDs, so an alias cannot pull excluded usage into a kept model. */
+function keepsUsageRecord(filter: UsageModelFilter | undefined, record: UsageRecord): boolean {
+  if (filter === undefined) return true;
+  const model = record.model.trim();
+  const matches = (selector: UsageModelSelector) =>
+    selector.model === model &&
+    (selector.provider === undefined || selector.provider === record.provider);
+  return (filter.include?.some(matches) ?? true) && !(filter.exclude?.some(matches) ?? false);
+}
+
+const selectorKey = (selector: UsageModelSelector) =>
+  JSON.stringify([selector.provider ?? null, selector.model]);
+
+const canonicalSelectors = (selectors: readonly UsageModelSelector[]) =>
+  [...new Map(selectors.map((selector) => [selectorKey(selector), selector]))]
+    // Code-unit order, so servers in different locales echo the same form.
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([, selector]) => selector);
+
+/** Equal filters get one form, so they share scans and clients can compare echoed filters. */
+export function canonicalModelFilter(
+  filter: UsageModelFilter | undefined,
+): UsageModelFilter | undefined {
+  if (filter === undefined) return undefined;
+  const exclude = filter.exclude?.length ? canonicalSelectors(filter.exclude) : undefined;
+  if (filter.include === undefined && exclude === undefined) return undefined;
+  return {
+    ...(filter.include === undefined ? {} : { include: canonicalSelectors(filter.include) }),
+    ...(exclude === undefined ? {} : { exclude }),
+  };
+}
+
+export interface PreAggregatedDayBucket {
+  readonly day: UsageDay;
+  readonly provider: UsageRecord["provider"];
+  readonly model: string;
+  readonly totals: UsageTokenTotals;
+  readonly costUsd: number;
+  readonly cacheSavingsUsd: number;
+  readonly categoryCostUsd: UsageCategoryCost | null;
+  readonly fastCostUsd: number;
+  readonly ultrafastCostUsd: number;
+  readonly speedPremiumUsd: number;
+  readonly records: number;
+  readonly unpricedRecords: number;
+  readonly unpricedTokens: number;
+  readonly providerReportedRecords: number;
+  readonly sessionIds: readonly string[];
+  /** The same usage split by session and working directory, in record order. */
+  readonly groups: readonly PreAggregatedGroup[];
+}
+
+interface PreAggregatedGroup extends Contribution {
+  readonly sessionId: string;
+  readonly projectPath: string;
+}
+
+export interface PreAggregatedFileRollup {
+  readonly buckets: readonly PreAggregatedDayBucket[];
+  /** Distinct days of all raw records in the file, before modelFilter, for exact scannedFiles counts. */
+  readonly rawDays: readonly string[];
+}
+
+export type PreAggregateOptions = Pick<
+  AggregateOptions,
+  "timeZone" | "rates" | "priceOverrides" | "modelAliases" | "rateModel" | "modelFilter"
+>;
+
+/**
+ * Pre-aggregates an isolated file's records into per-(day, provider, model) buckets independent of
+ * the date window, so repeated scans across windows or unchanged historical files skip per-record pricing.
+ */
+export function preAggregateFileRecords(
+  records: readonly UsageRecord[],
+  options: PreAggregateOptions,
+  toDay: (timestampMs: number) => string | null = makeDayFormatter(options.timeZone),
+): PreAggregatedFileRollup {
+  const buckets = new Map<
+    string,
+    {
+      readonly day: UsageDay;
+      readonly provider: UsageRecord["provider"];
+      readonly model: string;
+      readonly bucket: MutableBucket;
+      readonly groups: Map<string, PreAggregatedGroup>;
+    }
+  >();
+  const rawDays = new Set<string>();
+  for (const input of records) {
+    const day = toDay(input.timestampMs);
+    if (day === null) continue;
+    rawDays.add(day);
+    if (!keepsUsageRecord(options.modelFilter, input)) continue;
+    const aliasedModel = options.modelAliases?.get(input.model);
+    let record = input;
+    if (aliasedModel !== undefined) {
+      const { rateModel: _rateModel, ...rest } = input;
+      const rateModel =
+        lookupRate(options.rates, aliasedModel) === null
+          ? options.rateModel?.(input.provider, aliasedModel)
+          : undefined;
+      record =
+        rateModel === undefined
+          ? { ...rest, model: aliasedModel }
+          : { ...rest, model: aliasedModel, rateModel };
+    }
+    const key = `${day}\u0000${record.provider}\u0000${record.model}`;
+    let entry = buckets.get(key);
+    if (entry === undefined) {
+      entry = {
+        day: day as UsageDay,
+        provider: record.provider,
+        model: record.model,
+        bucket: emptyBucket(),
+        groups: new Map(),
+      };
+      buckets.set(key, entry);
+    }
+    const priced = accumulateRecord(entry.bucket, record, options.rates, options.priceOverrides);
+    if (record.sessionId.length > 0) entry.bucket.sessions.add(record.sessionId);
+    const projectPath = record.projectPath ?? "";
+    const groupKey = `${record.sessionId}\u0000${projectPath}`;
+    let group = entry.groups.get(groupKey);
+    if (group === undefined) {
+      group = {
+        sessionId: record.sessionId,
+        projectPath,
+        ...emptyContribution(),
+      };
+      entry.groups.set(groupKey, group);
+    }
+    accumulateContribution(group, recordContribution(record, priced));
+  }
+  const result: PreAggregatedDayBucket[] = [];
+  for (const { day, provider, model, bucket, groups } of buckets.values()) {
+    result.push({
+      day,
+      provider,
+      model,
+      totals: { ...bucket.totals },
+      costUsd: bucket.costUsd,
+      cacheSavingsUsd: bucket.cacheSavingsUsd,
+      categoryCostUsd: bucket.categoryCostUsd,
+      fastCostUsd: bucket.fastCostUsd,
+      ultrafastCostUsd: bucket.ultrafastCostUsd,
+      speedPremiumUsd: bucket.speedPremiumUsd,
+      records: bucket.records,
+      unpricedRecords: bucket.unpricedRecords,
+      unpricedTokens: bucket.unpricedTokens,
+      providerReportedRecords: bucket.providerReportedRecords,
+      sessionIds: [...bucket.sessions],
+      groups: [...groups.values()],
+    });
+  }
+  return { buckets: result, rawDays: [...rawDays] };
+}
+
+export function makeUsageDayFormatter(timeZone: string): (timestampMs: number) => string | null {
+  return makeDayFormatter(timeZone);
+}
+
+function accumulateRecord(
+  bucket: MutableBucket,
+  record: UsageRecord,
+  rates: RateTable,
+  priceOverrides?: RateTable,
+): ReturnType<typeof priceUsageWithCacheSavings> {
+  const priced = priceUsageWithCacheSavings(rates, record, priceOverrides);
+
+  accumulateTotals(bucket.totals, record.totals);
+  bucket.costUsd += priced.costUsd;
+  if (priced.categoryCostUsd !== null) {
+    const sum = bucket.categoryCostUsd;
+    const add = priced.categoryCostUsd;
+    bucket.categoryCostUsd =
+      sum === null
+        ? add
+        : {
+            input: sum.input + add.input,
+            cacheRead: sum.cacheRead + add.cacheRead,
+            cacheWrite: sum.cacheWrite + add.cacheWrite,
+            output: sum.output + add.output,
+          };
+  }
+  if (record.speed === "fast") bucket.fastCostUsd += priced.costUsd;
+  if (record.speed === "ultrafast") bucket.ultrafastCostUsd += priced.costUsd;
+  bucket.speedPremiumUsd += priced.speedPremiumUsd;
+  bucket.cacheSavingsUsd += priced.cacheSavingsUsd;
+  bucket.records += 1;
+  if (priced.costSource === "unpriced") {
+    bucket.unpricedRecords += 1;
+    bucket.unpricedTokens +=
+      record.totals.uncachedInputTokens +
+      record.totals.cachedInputTokens +
+      record.totals.cacheCreationTokens +
+      record.totals.outputTokens;
+  }
+  if (priced.costSource === "providerReported") bucket.providerReportedRecords += 1;
+  return priced;
 }
 
 export interface AggregateResult {
@@ -138,13 +422,94 @@ export interface AggregateResult {
   readonly sessions: readonly UsageSessionBucket[];
 }
 
+/**
+ * Partial copies share a billed message's key: keep each token channel's maximum and the larger
+ * reported cost, and the first copy's time, model, session and speed so it stays in its bucket.
+ */
+export function mergeUsageCopies(held: UsageRecord, copy: UsageRecord): UsageRecord {
+  const a = held.totals;
+  const b = copy.totals;
+  const reportedCostUsd =
+    held.reportedCostUsd === null || copy.reportedCostUsd === null
+      ? (held.reportedCostUsd ?? copy.reportedCostUsd)
+      : Math.max(held.reportedCostUsd, copy.reportedCostUsd);
+  const heldModelCalls = held.modelCalls ?? 0;
+  const copyModelCalls = copy.modelCalls ?? 0;
+  const modelCalls = Math.max(heldModelCalls, copyModelCalls);
+  if (
+    b.uncachedInputTokens <= a.uncachedInputTokens &&
+    b.cachedInputTokens <= a.cachedInputTokens &&
+    b.cacheCreationTokens <= a.cacheCreationTokens &&
+    b.outputTokens <= a.outputTokens &&
+    b.reasoningTokens <= a.reasoningTokens &&
+    (copy.cacheCreation1hTokens ?? 0) <= (held.cacheCreation1hTokens ?? 0) &&
+    copyModelCalls <= heldModelCalls &&
+    reportedCostUsd === held.reportedCostUsd
+  ) {
+    return held;
+  }
+  const cacheCreation1hTokens = Math.max(
+    held.cacheCreation1hTokens ?? 0,
+    copy.cacheCreation1hTokens ?? 0,
+  );
+  return {
+    ...held,
+    ...(cacheCreation1hTokens > 0 ? { cacheCreation1hTokens } : {}),
+    ...(modelCalls > 1 ? { modelCalls } : {}),
+    totals: {
+      uncachedInputTokens: Math.max(a.uncachedInputTokens, b.uncachedInputTokens),
+      cachedInputTokens: Math.max(a.cachedInputTokens, b.cachedInputTokens),
+      cacheCreationTokens: Math.max(a.cacheCreationTokens, b.cacheCreationTokens),
+      outputTokens: Math.max(a.outputTokens, b.outputTokens),
+      reasoningTokens: Math.max(a.reasoningTokens, b.reasoningTokens),
+    },
+    reportedCostUsd,
+  };
+}
+
+/**
+ * Grok reports each turn once, complete, so real copies are equal. A larger one is a deleted
+ * transcript's pre-v17 maximum over turns that shared a prompt id, whichever source it came from.
+ */
+function smallestGrokCopy(held: UsageRecord, copy: UsageRecord): UsageRecord {
+  const a = held.totals;
+  const b = copy.totals;
+  const reportedCostUsd =
+    held.reportedCostUsd === null || copy.reportedCostUsd === null
+      ? (held.reportedCostUsd ?? copy.reportedCostUsd)
+      : Math.min(held.reportedCostUsd, copy.reportedCostUsd);
+  const modelCalls =
+    held.modelCalls !== undefined && copy.modelCalls !== undefined
+      ? Math.min(held.modelCalls, copy.modelCalls)
+      : (held.modelCalls ?? copy.modelCalls);
+  return {
+    ...held,
+    ...(modelCalls !== undefined && modelCalls > 1 ? { modelCalls } : {}),
+    totals: {
+      uncachedInputTokens: Math.min(a.uncachedInputTokens, b.uncachedInputTokens),
+      cachedInputTokens: Math.min(a.cachedInputTokens, b.cachedInputTokens),
+      cacheCreationTokens: Math.min(a.cacheCreationTokens, b.cacheCreationTokens),
+      outputTokens: Math.min(a.outputTokens, b.outputTokens),
+      reasoningTokens: Math.min(a.reasoningTokens, b.reasoningTokens),
+    },
+    reportedCostUsd,
+  };
+}
+
+interface HeldRecord {
+  record: UsageRecord;
+  /** Null when the first copy fell outside the window. */
+  readonly bucket: MutableBucket | null;
+}
+
 /** Deduplicates across the whole scan; Claude copies records into resumed/forked transcripts. */
 export class UsageAggregator {
   readonly #buckets = new Map<string, MutableBucket>();
   readonly #projects = new Map<string, MutableGroup>();
   readonly #sessions = new Map<string, MutableGroup>();
-  readonly #seen = new Set<string>();
-  readonly #toDay: (timestampMs: number) => string;
+  readonly #sessionProjects = new Map<string, string>();
+  readonly #seen = new Map<string, HeldRecord>();
+  readonly #toDay: (timestampMs: number) => string | null;
   readonly #hourlyWindow: { readonly sinceTimeMs: number; readonly untilTimeMs: number } | null;
   readonly #options: AggregateOptions;
   #lastBucket: {
@@ -175,46 +540,49 @@ export class UsageAggregator {
   }
 
   add(input: UsageRecord, sourcePath?: string): boolean {
+    if (!keepsUsageRecord(this.#options.modelFilter, input)) return false;
     const record = this.#mapModel(input);
     if (record.dedupeKey !== null) {
-      if (this.#seen.has(record.dedupeKey)) {
+      const held = this.#seen.get(record.dedupeKey);
+      if (held !== undefined) {
         this.#duplicatesDropped += 1;
+        if (held.bucket !== null) {
+          held.record =
+            record.provider === "grok"
+              ? smallestGrokCopy(held.record, record)
+              : mergeUsageCopies(held.record, record);
+        }
         return false;
       }
-      this.#seen.add(record.dedupeKey);
     }
 
-    if (
-      this.#hourlyWindow !== null &&
-      (record.timestampMs < this.#hourlyWindow.sinceTimeMs ||
-        record.timestampMs >= this.#hourlyWindow.untilTimeMs)
-    ) {
+    const bucket = this.#placeInWindow(record, sourcePath ?? "");
+    if (record.dedupeKey !== null) this.#seen.set(record.dedupeKey, { record, bucket });
+    if (bucket === null) {
       this.#outOfWindow += 1;
       return false;
     }
+    this.#anchorSession(record.sessionId, record.projectPath ?? "");
+    // Keyed usage is counted in finish(), once all its copies are merged.
+    if (record.dedupeKey === null) this.#accumulate(bucket, record);
+    if (record.sessionId.length > 0) bucket.sessions.add(record.sessionId);
+    return true;
+  }
 
-    const day = this.#toDay(record.timestampMs);
+  addPreAggregated(entry: PreAggregatedDayBucket, sourcePath?: string): boolean {
     if (
-      this.#hourlyWindow === null &&
-      (day < this.#options.sinceDay || day > this.#options.untilDay)
+      this.#hourlyWindow !== null ||
+      entry.day < this.#options.sinceDay ||
+      entry.day > this.#options.untilDay
     ) {
-      this.#outOfWindow += 1;
       return false;
     }
-
-    const hourIndex =
-      this.#hourlyWindow === null
-        ? -1
-        : Math.floor((record.timestampMs - this.#hourlyWindow.sinceTimeMs) / HOUR_MS);
-    const bucket = this.#bucketFor(day, hourIndex, record.provider, record.model, sourcePath ?? "");
-
-    const priced = priceUsage(this.#options.rates, record, this.#options.priceOverrides);
-
-    accumulateTotals(bucket.totals, record.totals);
-    bucket.costUsd += priced.costUsd;
-    if (priced.categoryCostUsd !== null) {
+    const bucket = this.#bucketFor(entry.day, -1, entry.provider, entry.model, sourcePath ?? "");
+    accumulateTotals(bucket.totals, entry.totals);
+    bucket.costUsd += entry.costUsd;
+    if (entry.categoryCostUsd !== null) {
       const sum = bucket.categoryCostUsd;
-      const add = priced.categoryCostUsd;
+      const add = entry.categoryCostUsd;
       bucket.categoryCostUsd =
         sum === null
           ? add
@@ -225,83 +593,115 @@ export class UsageAggregator {
               output: sum.output + add.output,
             };
     }
-    if (record.speed === "fast") bucket.fastCostUsd += priced.costUsd;
-    if (record.speed === "ultrafast") bucket.ultrafastCostUsd += priced.costUsd;
-    bucket.speedPremiumUsd += priced.speedPremiumUsd;
-    const savings = cacheSavingsUsd(this.#options.rates, record, this.#options.priceOverrides);
-    bucket.cacheSavingsUsd += savings;
-    bucket.records += 1;
-    if (priced.costSource === "unpriced") bucket.unpricedRecords += 1;
-    if (priced.costSource === "providerReported") bucket.providerReportedRecords += 1;
-    if (record.sessionId.length > 0) bucket.sessions.add(record.sessionId);
-
-    // The project and session rollups see exactly the records the day/model
-    // grid saw, so all three axes always total to the same cost.
-    const contribution: GroupContribution = { record, day, priced, savings };
-    const session =
-      record.sessionId.length > 0
-        ? this.#addToGroup(this.#sessions, record.sessionId, contribution)
-        : undefined;
-    // A session is attributed to the directory it started in, and every one of
-    // its records follows that attribution. Claude rewrites `cwd` whenever the
-    // agent changes directory mid-session, so keying projects on the raw
-    // per-record path shatters one repo into a row per subdirectory it visited.
-    const projectPath = session?.projectPath ?? record.projectPath ?? "";
-    this.#addToGroup(
-      this.#projects,
-      `${record.provider}\u0000${projectPath}`,
-      contribution,
-      projectPath,
-    );
+    bucket.fastCostUsd += entry.fastCostUsd;
+    bucket.ultrafastCostUsd += entry.ultrafastCostUsd;
+    bucket.speedPremiumUsd += entry.speedPremiumUsd;
+    bucket.cacheSavingsUsd += entry.cacheSavingsUsd;
+    bucket.records += entry.records;
+    bucket.unpricedRecords += entry.unpricedRecords;
+    bucket.unpricedTokens += entry.unpricedTokens;
+    bucket.providerReportedRecords += entry.providerReportedRecords;
+    for (const sessionId of entry.sessionIds) bucket.sessions.add(sessionId);
+    for (const group of entry.groups) {
+      this.#anchorSession(group.sessionId, group.projectPath);
+      const { day, provider, model } = entry;
+      const { sessionId, projectPath } = group;
+      this.#rollUp({ day, provider, model, sessionId, projectPath }, group);
+    }
     return true;
+  }
+
+  // A session belongs to the directory it started in. Claude rewrites `cwd` whenever the agent
+  // changes directory, so the raw per-record path would split one repo into a row per folder.
+  #anchorSession(sessionId: string, projectPath: string): void {
+    if (sessionId.length > 0 && projectPath.length > 0 && !this.#sessionProjects.has(sessionId)) {
+      this.#sessionProjects.set(sessionId, projectPath);
+    }
+  }
+
+  /** Every bucketed record comes through here, so all three axes total to the same cost. */
+  #rollUp(source: RollupSource, contribution: Contribution): void {
+    const { sessionId } = source;
+    if (sessionId.length > 0) this.#addToGroup(this.#sessions, sessionId, source, contribution);
+    const projectPath = this.#sessionProjects.get(sessionId) ?? source.projectPath;
+    const projectKey = `${source.provider}\u0000${projectPath}`;
+    this.#addToGroup(this.#projects, projectKey, source, contribution);
   }
 
   #addToGroup(
     groups: Map<string, MutableGroup>,
     key: string,
-    contribution: GroupContribution,
-    projectPathOverride?: string,
-  ): MutableGroup {
-    const { record, day, priced, savings } = contribution;
+    source: RollupSource,
+    contribution: Contribution,
+  ): void {
+    const { day, provider, model, sessionId } = source;
     let group = groups.get(key);
     if (group === undefined) {
       group = {
-        ...emptyBucket(),
-        provider: record.provider,
-        projectPath: projectPathOverride ?? record.projectPath ?? "",
+        provider,
+        ...emptyContribution(),
         models: new Set<string>(),
+        sessions: new Set<string>(),
         firstDay: day,
         lastDay: day,
       };
       groups.set(key, group);
     }
-
-    accumulateTotals(group.totals, record.totals);
-    group.costUsd += priced.costUsd;
-    group.cacheSavingsUsd += savings;
-    group.records += 1;
-    if (priced.costSource === "unpriced") group.unpricedRecords += 1;
-    if (priced.costSource === "providerReported") group.providerReportedRecords += 1;
-    if (record.sessionId.length > 0) group.sessions.add(record.sessionId);
-    if (record.model.length > 0) group.models.add(record.model);
+    accumulateContribution(group, contribution);
+    if (sessionId.length > 0) group.sessions.add(sessionId);
+    if (model.length > 0) group.models.add(model);
     // File order is not chronological across a resumed session, so widen both ends.
     if (day < group.firstDay) group.firstDay = day;
     if (day > group.lastDay) group.lastDay = day;
-    // Codex declares cwd once on session_meta, so a record parsed before it has
-    // no path; the first one that does fills the blank, and never overwrites.
-    const candidate = projectPathOverride ?? record.projectPath ?? "";
-    if (group.projectPath.length === 0 && candidate.length > 0) {
-      group.projectPath = candidate;
-    }
-    return group;
   }
 
-  // Aliases use the target's rate, replacing provider-specific rateModel.
+  #placeInWindow(record: UsageRecord, source: string): MutableBucket | null {
+    if (
+      this.#hourlyWindow !== null &&
+      (record.timestampMs < this.#hourlyWindow.sinceTimeMs ||
+        record.timestampMs >= this.#hourlyWindow.untilTimeMs)
+    ) {
+      return null;
+    }
+
+    const day = this.#toDay(record.timestampMs);
+    if (
+      day === null ||
+      (this.#hourlyWindow === null &&
+        (day < this.#options.sinceDay || day > this.#options.untilDay))
+    ) {
+      return null;
+    }
+
+    const hourIndex =
+      this.#hourlyWindow === null
+        ? -1
+        : Math.floor((record.timestampMs - this.#hourlyWindow.sinceTimeMs) / HOUR_MS);
+    return this.#bucketFor(day, hourIndex, record.provider, record.model, source);
+  }
+
+  #accumulate(bucket: MutableBucket, record: UsageRecord): void {
+    const { rates, priceOverrides } = this.#options;
+    const priced = accumulateRecord(bucket, record, rates, priceOverrides);
+    const day = this.#toDay(record.timestampMs);
+    if (day === null) return;
+    const { provider, model, sessionId, projectPath = "" } = record;
+    this.#rollUp(
+      { day: day as UsageDay, provider, model, sessionId, projectPath },
+      recordContribution(record, priced),
+    );
+  }
+
+  // Aliases use the target's rate. Only an unpriced target goes through the provider's own rate naming.
   #mapModel(record: UsageRecord): UsageRecord {
     const model = this.#options.modelAliases?.get(record.model);
     if (model === undefined) return record;
     const { rateModel: _rateModel, ...rest } = record;
-    return { ...rest, model };
+    const rateModel =
+      lookupRate(this.#options.rates, model) === null
+        ? this.#options.rateModel?.(record.provider, model)
+        : undefined;
+    return rateModel === undefined ? { ...rest, model } : { ...rest, model, rateModel };
   }
 
   // Time-ordered records usually reuse the previous bucket; avoid rebuilding its key.
@@ -337,10 +737,17 @@ export class UsageAggregator {
   }
 
   finish(): AggregateResult {
+    for (const { record, bucket } of this.#seen.values()) {
+      if (bucket !== null) this.#accumulate(bucket, record);
+    }
+    this.#seen.clear();
     const buckets: UsageBucket[] = [];
     for (const [key, bucket] of this.#buckets) {
-      const [day = "", hourStart = "", provider = "", model = "", sourcePath = ""] =
-        key.split("\u0000");
+      const [day = "", hourStart = "", provider = ""] = key.split("\u0000", 3);
+      const modelStart = day.length + hourStart.length + provider.length + 3;
+      const sourceSeparator = key.lastIndexOf("\u0000");
+      const model = key.slice(modelStart, sourceSeparator);
+      const sourcePath = key.slice(sourceSeparator + 1);
       const category = bucket.categoryCostUsd;
       const fastCostUsd = roundUsd(bucket.fastCostUsd);
       const ultrafastCostUsd = roundUsd(bucket.ultrafastCostUsd);
@@ -370,6 +777,7 @@ export class UsageAggregator {
         costSource: resolveCostSource(bucket),
         records: bucket.records,
         unpricedRecords: bucket.unpricedRecords,
+        unpricedTokens: bucket.unpricedTokens,
         sessions: bucket.sessions.size,
       });
     }
@@ -382,19 +790,19 @@ export class UsageAggregator {
     );
 
     const projects: UsageProjectBucket[] = [];
-    for (const group of this.#projects.values()) {
+    for (const [key, group] of this.#projects) {
       projects.push({
-        projectPath: group.projectPath,
-        provider: group.provider as UsageBucket["provider"],
-        totals: { ...group.totals },
+        projectPath: key.slice(key.indexOf("\u0000") + 1),
+        provider: group.provider,
+        totals: group.totals,
         costUsd: group.costUsd,
         cacheSavingsUsd: group.cacheSavingsUsd,
         costSource: resolveCostSource(group),
         records: group.records,
         unpricedRecords: group.unpricedRecords,
         sessions: group.sessions.size,
-        firstDay: group.firstDay as UsageDay,
-        lastDay: group.lastDay as UsageDay,
+        firstDay: group.firstDay,
+        lastDay: group.lastDay,
       });
     }
     // Costliest first: both tables are read top-down to find what to cut.
@@ -404,17 +812,17 @@ export class UsageAggregator {
     for (const [sessionId, group] of this.#sessions) {
       sessions.push({
         sessionId,
-        projectPath: group.projectPath,
-        provider: group.provider as UsageBucket["provider"],
+        projectPath: this.#sessionProjects.get(sessionId) ?? "",
+        provider: group.provider,
         models: [...group.models].sort(),
-        totals: { ...group.totals },
+        totals: group.totals,
         costUsd: group.costUsd,
         cacheSavingsUsd: group.cacheSavingsUsd,
         costSource: resolveCostSource(group),
         records: group.records,
         unpricedRecords: group.unpricedRecords,
-        firstDay: group.firstDay as UsageDay,
-        lastDay: group.lastDay as UsageDay,
+        firstDay: group.firstDay,
+        lastDay: group.lastDay,
         // Filled in at the RPC boundary, which is where thread state lives.
         threadId: null,
         threadTitle: null,
@@ -436,7 +844,9 @@ function roundUsd(value: number): number {
   return Math.round(value * 1e6) / 1e6;
 }
 
-function resolveCostSource(bucket: MutableBucket): UsageBucket["costSource"] {
+function resolveCostSource(
+  bucket: Pick<MutableBucket, "records" | "unpricedRecords" | "providerReportedRecords">,
+): UsageBucket["costSource"] {
   if (bucket.unpricedRecords === bucket.records) return "unpriced";
   if (bucket.providerReportedRecords === bucket.records) return "providerReported";
   return "modelPriced";

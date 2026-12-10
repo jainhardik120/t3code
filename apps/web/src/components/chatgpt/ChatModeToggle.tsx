@@ -1,3 +1,4 @@
+/* oxlint-disable t3code/no-untranslated-copy -- self-hosted feature, English only */
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 
 import { cn } from "../../lib/utils";
