@@ -420,6 +420,10 @@
       "types": "./src/state/usage.ts",
       "default": "./src/state/usage.ts"
     },
+    "./state/usage-weeks": {
+      "types": "./src/state/usageWeeks.ts",
+      "default": "./src/state/usageWeeks.ts"
+    },
     "./state/usage-progress": {
       "types": "./src/state/usageProgress.ts",
       "default": "./src/state/usageProgress.ts"

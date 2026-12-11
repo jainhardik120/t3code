@@ -1742,6 +1742,13 @@ export function createServerEnvironmentAtoms<R, E>(
       ]);
     }).pipe(Atom.withLabel(`environment-data:server:usage-scan-settings:${environmentId}`)),
   );
+  const usageWeeks = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:server:usage-weeks",
+    tag: WS_METHODS.serverGetUsageWeeks,
+    staleTimeMs: USAGE_STALE_TIME_MS,
+    idleTtlMs: USAGE_IDLE_TTL_MS,
+    refreshTrigger: ({ environmentId }) => usageScanSettingsAtom(environmentId),
+  });
   // Settings snapshots rebuild the filter object; only a changed filter should touch the Usage tab.
   const usageModelFilterAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => get(settingsValueAtom(environmentId))?.usageModelFilter).pipe(
@@ -2310,6 +2317,18 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:thread-usage-cost",
       tag: WS_METHODS.serverGetThreadUsageCost,
       staleTimeMs: 15_000,
+    }),
+    usageWeeks,
+    usageWeekSlots: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:usage-week-slots",
+      tag: WS_METHODS.serverGetUsageWeekSlots,
+      staleTimeMs: USAGE_STALE_TIME_MS,
+      idleTtlMs: USAGE_IDLE_TTL_MS,
+      // An open week follows the list it was opened from.
+      refreshTrigger: ({ environmentId }) =>
+        Atom.make((get) =>
+          Option.getOrNull(AsyncResult.value(get(usageWeeks({ environmentId, input: {} })))),
+        ),
     }),
     // ChatGPT connector (installed separately on the host). The overview refreshes
     // often enough to reflect an in-progress background sync.

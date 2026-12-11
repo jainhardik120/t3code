@@ -314,6 +314,7 @@ import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
 import type { TelemetryOwner } from "./telemetry/Identify.ts";
 import * as UsageService from "./usage/UsageService.ts";
+import * as UsageWeeks from "./usage/UsageWeeks.ts";
 import {
   chatgptGetConversation,
   chatgptGetOverview,
@@ -2130,6 +2131,7 @@ export const layerWsRpc = (
               Effect.orElseSucceed(() => null),
             );
       const usage = yield* UsageService.UsageService;
+      const usageWeeks = yield* UsageWeeks.UsageWeeks;
       const usageLimitSources = yield* UsageLimitSources.UsageLimitSources;
       const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
       const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
@@ -3811,6 +3813,8 @@ export const layerWsRpc = (
           resourceTelemetry.readHistory(input),
         [WS_METHODS.serverGetUsageSummary]: (input) => readUsageSummary(input),
         [WS_METHODS.serverGetThreadUsageCost]: (input) => readThreadUsageCost(input),
+        [WS_METHODS.serverGetUsageWeeks]: (_input) => usageWeeks.read,
+        [WS_METHODS.serverGetUsageWeekSlots]: (input) => usageWeeks.readSlots(input),
         [WS_METHODS.chatgptGetOverview]: (_input) => chatgptGetOverview,
         [WS_METHODS.chatgptListConversations]: (input) => chatgptListConversations(input),
         [WS_METHODS.chatgptGetConversation]: (input) => chatgptGetConversation(input),

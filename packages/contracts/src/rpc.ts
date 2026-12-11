@@ -466,6 +466,9 @@ import {
   UsageReadError,
   UsageSummary,
   UsageSummaryInput,
+  UsageWeeksReport,
+  UsageWeekSlots,
+  UsageWeekSlotsInput,
 } from "./usage.ts";
 import { AgentActivitySnapshot } from "./agentActivity.ts";
 import {
@@ -710,6 +713,8 @@ export const WS_METHODS = {
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
   serverGetThreadUsageCost: "server.getThreadUsageCost",
+  serverGetUsageWeeks: "server.getUsageWeeks",
+  serverGetUsageWeekSlots: "server.getUsageWeekSlots",
 
   // Self-hosted push notification methods
   pushRegisterToken: "push.registerToken",
@@ -2756,6 +2761,18 @@ const WsServerGetThreadUsageCostRpc = Rpc.make(WS_METHODS.serverGetThreadUsageCo
   error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
 });
 
+const WsServerGetUsageWeekSlotsRpc = Rpc.make(WS_METHODS.serverGetUsageWeekSlots, {
+  payload: UsageWeekSlotsInput,
+  success: UsageWeekSlots,
+  error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
+});
+
+const WsServerGetUsageWeeksRpc = Rpc.make(WS_METHODS.serverGetUsageWeeks, {
+  payload: Schema.Struct({}),
+  success: UsageWeeksReport,
+  error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
+});
+
 /** ChatGPT connector: accounts + sync status in one call for the landing view. */
 const WsChatgptGetOverviewRpc = Rpc.make(WS_METHODS.chatgptGetOverview, {
   success: ChatGptOverview,
@@ -3086,6 +3103,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeShellRpc,
   WsOrchestrationV2SubscribeThreadRpc,
   WsServerGetThreadUsageCostRpc,
+  WsServerGetUsageWeeksRpc,
+  WsServerGetUsageWeekSlotsRpc,
   WsPushRegisterTokenRpc,
   WsPushUnregisterTokenRpc,
   WsPushIssueWidgetTokenRpc,

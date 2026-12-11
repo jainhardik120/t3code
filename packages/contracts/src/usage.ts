@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 
 import {
   ForwardCompatibleArray,
+  IsoDateTime,
   NonBlankString,
   NonNegativeInt,
   ThreadId,
@@ -272,6 +273,60 @@ export const ThreadUsageCost = Schema.Struct({
   records: NonNegativeInt,
 });
 export type ThreadUsageCost = typeof ThreadUsageCost.Type;
+
+/** One subscription week: what it cost here, and how much of the account's allowance was used anywhere. */
+export const UsageWeek = Schema.Struct({
+  startsAt: IsoDateTime,
+  endsAt: IsoDateTime,
+  costUsd: Schema.Number,
+  totalTokens: NonNegativeInt,
+  /** Costliest first. */
+  models: Schema.Array(Schema.Struct({ model: TrimmedNonEmptyString, costUsd: Schema.Number })),
+  /** Null when the limit was never read that week; above 100 when a reset refilled it midway. */
+  usedPercent: Schema.NullOr(Schema.Number),
+});
+export type UsageWeek = typeof UsageWeek.Type;
+
+export const UsageWeeksAccount = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  provider: UsageProviderKind,
+  /** Estimated API cost of 1% of the weekly limit; null until enough readings exist. */
+  usdPerPercent: Schema.NullOr(Schema.Number),
+  /** Newest first; the first one is in progress. */
+  weeks: Schema.Array(UsageWeek),
+});
+export type UsageWeeksAccount = typeof UsageWeeksAccount.Type;
+
+export const UsageWeeksReport = Schema.Struct({
+  accounts: ForwardCompatibleArray(UsageWeeksAccount),
+});
+export type UsageWeeksReport = typeof UsageWeeksReport.Type;
+
+export const UsageWeekSlotsInput = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  /** A {@link UsageWeek}'s start. */
+  startsAt: IsoDateTime,
+});
+export type UsageWeekSlotsInput = typeof UsageWeekSlotsInput.Type;
+
+/** Half an hour of a subscription week. Percentages are estimated points of the weekly limit. */
+export const UsageWeekSlot = Schema.Struct({
+  startsAt: IsoDateTime,
+  costUsd: Schema.Number,
+  totalTokens: NonNegativeInt,
+  models: Schema.Array(Schema.Struct({ model: TrimmedNonEmptyString, costUsd: Schema.Number })),
+  /** Null until 1% of the limit can be priced. */
+  herePercent: Schema.NullOr(Schema.Number),
+  /** Also null when the limit was never read that week. */
+  elsewherePercent: Schema.NullOr(Schema.Number),
+  /** The limit went unread for hours around this slot, so use elsewhere is spread across them. */
+  elsewhereSpread: Schema.Boolean,
+});
+export type UsageWeekSlot = typeof UsageWeekSlot.Type;
+
+/** Slots without any use are left out. */
+export const UsageWeekSlots = Schema.Struct({ slots: Schema.Array(UsageWeekSlot) });
+export type UsageWeekSlots = typeof UsageWeekSlots.Type;
 
 export class UsageReadError extends Schema.TaggedError<UsageReadError>()("UsageReadError", {
   reason: Schema.Literals(["scanFailed", "invalidWindow"]),

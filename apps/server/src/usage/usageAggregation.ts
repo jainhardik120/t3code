@@ -168,6 +168,8 @@ export interface AggregateOptions {
   readonly resolution?: UsageResolution;
   readonly sinceTimeMs?: number;
   readonly untilTimeMs?: number;
+  /** Length of an "hour" bucket. */
+  readonly hourBucketMs?: number;
 }
 
 export function usageTimestampFilter(
@@ -512,6 +514,7 @@ export class UsageAggregator {
   readonly #toDay: (timestampMs: number) => string | null;
   readonly #hourlyWindow: { readonly sinceTimeMs: number; readonly untilTimeMs: number } | null;
   readonly #options: AggregateOptions;
+  readonly #hourBucketMs: number;
   #lastBucket: {
     readonly day: string;
     readonly hourIndex: number;
@@ -525,6 +528,7 @@ export class UsageAggregator {
 
   constructor(options: AggregateOptions) {
     this.#options = options;
+    this.#hourBucketMs = options.hourBucketMs ?? HOUR_MS;
     this.#toDay = makeDayFormatter(options.timeZone);
     if (options.resolution === "hour") {
       if (options.sinceTimeMs === undefined || options.untilTimeMs === undefined) {
@@ -676,7 +680,7 @@ export class UsageAggregator {
     const hourIndex =
       this.#hourlyWindow === null
         ? -1
-        : Math.floor((record.timestampMs - this.#hourlyWindow.sinceTimeMs) / HOUR_MS);
+        : Math.floor((record.timestampMs - this.#hourlyWindow.sinceTimeMs) / this.#hourBucketMs);
     return this.#bucketFor(day, hourIndex, record.provider, record.model, source);
   }
 
@@ -725,7 +729,9 @@ export class UsageAggregator {
     }
     const window = this.#hourlyWindow;
     const hourStart =
-      window === null ? "" : new Date(window.sinceTimeMs + hourIndex * HOUR_MS).toISOString();
+      window === null
+        ? ""
+        : new Date(window.sinceTimeMs + hourIndex * this.#hourBucketMs).toISOString();
     const key = `${day}\u0000${hourStart}\u0000${provider}\u0000${model}\u0000${source}`;
     let bucket = this.#buckets.get(key);
     if (bucket === undefined) {

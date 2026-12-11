@@ -161,6 +161,7 @@ import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegi
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ProviderUsageLimitsIngestion from "./provider/ProviderUsageLimitsIngestion.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
+import * as UsageWeeks from "./usage/UsageWeeks.ts";
 import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "./project/T3ProjectFileLoader.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
@@ -954,6 +955,7 @@ const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
 const layerRuntimeDependenciesWithActivity = Layer.mergeAll(
   AgentActivity.layer,
   BackgroundCommandOutput.layer,
+  UsageWeeks.layer,
 ).pipe(Layer.provideMerge(layerRuntimeDependencies));
 
 const layerCommandReadiness = HttpRouter.middleware(

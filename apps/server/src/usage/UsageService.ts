@@ -13,6 +13,7 @@ import {
   type UsageProviderKind,
   type UsageSource,
   type UsagePricing,
+  UsageDay,
   UsageSummary,
   type UsageSummaryInput,
   UsageReadError,
@@ -307,6 +308,12 @@ export class UsageService extends Context.Service<
     readonly readSessionCost: (
       sessionId: string,
     ) => Effect.Effect<ThreadUsageCost | null, UsageReadError>;
+    /** Usage over any span, in buckets counted from `sinceTimeMs`. Too large to send to a client. */
+    readonly readSpan: (span: {
+      readonly sinceTimeMs: number;
+      readonly untilTimeMs: number;
+      readonly bucketMs: number;
+    }) => Effect.Effect<UsageSummary["buckets"], UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
   }
 >()("t3/usage/UsageService") {}
@@ -1609,6 +1616,7 @@ export const make = Effect.gen(function* () {
     input: UsageSummaryInput,
     settings: ServerSettingsValue,
     provisional: boolean,
+    spanBucketMs?: number,
   ) {
     if (input.sinceDay > input.untilDay) {
       return yield* new UsageReadError({
@@ -1632,7 +1640,7 @@ export const make = Effect.gen(function* () {
       const sinceTimeMs = DateTime.toEpochMillis(sinceTime.value);
       const untilTimeMs = DateTime.toEpochMillis(untilTime.value);
       const durationMs = untilTimeMs - sinceTimeMs;
-      if (durationMs <= 0 || durationMs > MAX_HOURLY_WINDOW_MS) {
+      if (durationMs <= 0 || (spanBucketMs === undefined && durationMs > MAX_HOURLY_WINDOW_MS)) {
         return yield* new UsageReadError({
           reason: "invalidWindow",
           detail: "Hourly usage window must be greater than zero and at most 24 hours",
@@ -1948,6 +1956,7 @@ export const make = Effect.gen(function* () {
       untilDay: input.untilDay,
       resolution: input.resolution ?? "day",
       ...hourlyWindow,
+      ...(spanBucketMs === undefined ? {} : { hourBucketMs: spanBucketMs }),
       rates: scanRates,
       priceOverrides,
       modelAliases,
@@ -2491,7 +2500,32 @@ export const make = Effect.gen(function* () {
     return null;
   });
 
-  return { readSummary, readSessionCost, refreshRates, awaitPersisted } as const;
+  const readSpan = Effect.fn("UsageService.readSpan")(function* (span: {
+    readonly sinceTimeMs: number;
+    readonly untilTimeMs: number;
+    readonly bucketMs: number;
+  }) {
+    const sinceTime = DateTime.formatIso(DateTime.makeUnsafe(span.sinceTimeMs));
+    const untilTime = DateTime.formatIso(DateTime.makeUnsafe(span.untilTimeMs));
+    const { summary } = yield* scanSummary(
+      {
+        timeZone: "UTC",
+        sinceDay: UsageDay.make(sinceTime.slice(0, 10)),
+        untilDay: UsageDay.make(untilTime.slice(0, 10)),
+        resolution: "hour",
+        sinceTime,
+        untilTime,
+        maxStaleMs: 60_000,
+      },
+      yield* readSettings,
+      false,
+      span.bucketMs,
+    );
+    if (cacheDirty) yield* schedulePersist;
+    return summary.buckets;
+  });
+
+  return { readSummary, readSessionCost, readSpan, refreshRates, awaitPersisted } as const;
 });
 
 const encodeRevisionPayload = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
