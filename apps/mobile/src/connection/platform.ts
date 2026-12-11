@@ -21,6 +21,7 @@ import { AppState } from "react-native";
 import { authClientMetadata } from "../lib/authClientMetadata";
 import * as Runtime from "../lib/runtime";
 import * as MobileStorage from "../persistence/mobile-storage";
+import { backgroundSyncNative } from "../native/backgroundSync";
 import { appAtomRegistry } from "../state/atom-registry";
 import { mobileApplicationActiveWakeup } from "./app-state-wakeups";
 import * as EnvironmentOwnedDataCleanup from "./environment-owned-data-cleanup";
@@ -50,7 +51,11 @@ const layerWakeups = Wakeups.layer({
                 return;
               }
               if (state === "active") {
-                const wakeup = mobileApplicationActiveWakeup(backgroundedAtMs, Date.now());
+                const wakeup = mobileApplicationActiveWakeup(
+                  backgroundedAtMs,
+                  Date.now(),
+                  backgroundSyncNative?.isRunning() ?? false,
+                );
                 if (wakeup !== null) Queue.offerUnsafe(queue, wakeup);
                 backgroundedAtMs = null;
               }

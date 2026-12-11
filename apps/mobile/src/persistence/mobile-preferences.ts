@@ -138,6 +138,9 @@ export interface Preferences {
   readonly pullRequestActivityVisibility?: PullRequestActivityVisibility;
   readonly pullRequestMergeMethod?: PullRequestMergeMethod;
   readonly liveActivitiesEnabled?: boolean;
+  /** Android. Unset means on: the app stays connected while it is off screen. */
+  readonly backgroundSyncEnabled?: boolean;
+  readonly backgroundSyncBatteryAsked?: boolean;
   readonly themeId?: MobileThemeId;
   readonly lightThemeId?: MobileThemeId;
   readonly darkThemeId?: MobileThemeId;
@@ -251,6 +254,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     pullRequestActivityVisibility?: PullRequestActivityVisibility;
     pullRequestMergeMethod?: PullRequestMergeMethod;
     liveActivitiesEnabled?: boolean;
+    backgroundSyncEnabled?: boolean;
+    backgroundSyncBatteryAsked?: boolean;
     themeId?: MobileThemeId;
     lightThemeId?: MobileThemeId;
     darkThemeId?: MobileThemeId;
@@ -335,6 +340,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
 
   if (typeof parsed.liveActivitiesEnabled === "boolean") {
     preferences.liveActivitiesEnabled = parsed.liveActivitiesEnabled;
+  }
+  if (typeof parsed.backgroundSyncEnabled === "boolean") {
+    preferences.backgroundSyncEnabled = parsed.backgroundSyncEnabled;
+  }
+  if (typeof parsed.backgroundSyncBatteryAsked === "boolean") {
+    preferences.backgroundSyncBatteryAsked = parsed.backgroundSyncBatteryAsked;
   }
   if (
     typeof parsed.themeId === "string" &&

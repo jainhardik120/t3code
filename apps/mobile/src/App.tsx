@@ -51,6 +51,9 @@ import {
 import { RootStack, rootPathnameFromState, workspaceLocationFromState } from "./Stack";
 import { I18nProvider } from "./i18n/I18nProvider";
 import { DEFAULT_LOCALE } from "./i18n/locales";
+import { makeBackgroundQuietRegistry } from "./state/background-quiet-registry";
+import { installBackgroundSync } from "./connection/background-sync";
+import { subscribeAppActive } from "./lib/appState";
 import { appAtomRegistry } from "./state/atom-registry";
 import { subscribeComposerDraftModelReconciliation } from "./state/use-composer-drafts";
 import { environmentThreadShells, foregroundReturnsAtom, threadEnvironment } from "./state/threads";
@@ -223,6 +226,12 @@ function installForegroundReturns(): () => void {
   return () => subscription.remove();
 }
 
+// Off screen, background sync keeps data arriving that nothing needs to draw yet.
+const uiAtoms = makeBackgroundQuietRegistry(
+  appAtomRegistry,
+  () => Platform.OS === "android" && AppState.currentState === "background",
+);
+
 const appServiceDisposers = [
   installUiRuntimeMemoryWarningGc(),
   installForegroundReturns(),
@@ -237,6 +246,8 @@ const appServiceDisposers = [
   installSubscriptionUsageRefresh(),
   installPermissionUpdateNotice(),
   installThreadOutboxDelivery(),
+  installBackgroundSync(),
+  subscribeAppActive(uiAtoms.flush),
   installComposerAttachmentUploads(),
   startIncomingShareInbox(),
   installAgentNotificationNavigation(linkToAppPath),
@@ -299,7 +310,7 @@ function QuickActionsLanguage() {
 
 export default function App() {
   return (
-    <RegistryContext.Provider value={appAtomRegistry}>
+    <RegistryContext.Provider value={uiAtoms.registry}>
       <CloudAuthProvider>
         <AppearancePreferencesProvider>
           <I18nProvider>

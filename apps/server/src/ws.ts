@@ -254,7 +254,11 @@ import * as StorageCleanup from "./storageCleanup.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
-import { withSocketHeartbeat } from "./socketHeartbeat.ts";
+import {
+  MOBILE_SOCKET_HEARTBEAT_INTERVAL,
+  SOCKET_HEARTBEAT_INTERVAL,
+  withSocketHeartbeat,
+} from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
@@ -5022,7 +5026,12 @@ export const layer = Layer.unwrap(
             Object.create(request, {
               upgrade: {
                 value: Effect.map(request.upgrade, (socket) =>
-                  withSocketHeartbeat(splitFrames ? splitLargeSocketFrames(socket) : socket),
+                  withSocketHeartbeat(
+                    splitFrames ? splitLargeSocketFrames(socket) : socket,
+                    url.value.searchParams.get("clientSurface") === "mobile"
+                      ? MOBILE_SOCKET_HEARTBEAT_INTERVAL
+                      : SOCKET_HEARTBEAT_INTERVAL,
+                  ),
                 ),
               },
             }),

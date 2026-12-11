@@ -21,6 +21,12 @@ consume the runtime. Keeping retry and session ownership here prevents competing
 - Android stops JS timers while the app is in the background (iOS runs them only during its short
   background grace). Pings, debounces, and periodic checks go quiet there, so anything that must
   reach a host as the app backgrounds is sent from the AppState event, not behind a timer.
+- With background sync on, an Android foreground service
+  ([`t3-background-sync`](../../apps/mobile/modules/t3-background-sync)) keeps the process and its
+  sockets alive off screen. Timers stay stopped except in short headless tasks, because a running
+  task wakes the app on every display frame. Messages arrive without timers, so only pings,
+  retries, and debounced saves wait. React subscribes through a registry that holds its updates
+  until the app returns; off-screen commits would queue up unmounted.
 - The [registry](../../packages/client-runtime/src/connection/registry.ts) scopes connections by
   environment. An involuntary disconnect keeps the registration and cached projections; explicit
   removal closes the scope and clears credentials, caches, and drafts. Cloud-account changes apply

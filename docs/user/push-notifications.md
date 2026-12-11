@@ -79,6 +79,13 @@ The credentials live in the server's encrypted secret store, not in the repo.
    naming the thread, with the question, command, reply or error behind it. That
    text passes through Google's push service.
 
+## Background sync
+
+The Android app stays connected to your servers while it is closed, so threads
+are current when you open it. Android shows a silent notification while it does.
+Allow unrestricted battery use when asked, or Android may pause it. Turn it off
+under **Settings → General → Stay connected**.
+
 ## Home-screen widgets
 
 Add these from your launcher's widget list after pairing the app:
