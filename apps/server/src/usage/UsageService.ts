@@ -50,6 +50,7 @@ import type {
   UsageRecord,
 } from "@t3tools/provider-core/server/usage";
 import { grokUsageFormat } from "./grokTranscriptUsage.ts";
+import { summarizeTurnBuckets, type TurnUsageTotals } from "./turnUsage.ts";
 import {
   canonicalModelFilter,
   makeUsageDayFormatter,
@@ -308,6 +309,12 @@ export class UsageService extends Context.Service<
     readonly readSessionCost: (
       sessionId: string,
     ) => Effect.Effect<ThreadUsageCost | null, UsageReadError>;
+    /** What the given sessions recorded in a time span, or null when nothing was. */
+    readonly readTurnUsage: (turn: {
+      readonly sessionIds: ReadonlyArray<string>;
+      readonly sinceMs: number;
+      readonly untilMs: number;
+    }) => Effect.Effect<TurnUsageTotals | null, UsageReadError>;
     /** Usage over any span, in buckets counted from `sinceTimeMs`. Too large to send to a client. */
     readonly readSpan: (span: {
       readonly sinceTimeMs: number;
@@ -2405,12 +2412,13 @@ export const make = Effect.gen(function* () {
   });
 
   /**
-   * Prices one session for the readout inside a thread. Opens only that session's files: a
-   * `readSummary` walks every transcript in the window, which is seconds cold.
+   * Opens only the transcript files `matches` picks, aggregating the records `keep` accepts.
+   * A `readSummary` walks every transcript in the window, which is seconds cold.
    */
-  const readSessionCost = Effect.fn("UsageService.readSessionCost")(function* (sessionId: string) {
-    if (sessionId.length === 0) return null;
-
+  const aggregateSessionFiles = Effect.fn("UsageService.aggregateSessionFiles")(function* (
+    matches: (filePath: string) => boolean,
+    keep: (record: UsageRecord, filePath: string) => string | null,
+  ) {
     const settings = yield* readSettings;
     yield* ensureScanCacheLoaded;
     const nowMs = yield* Clock.currentTimeMillis;
@@ -2428,31 +2436,27 @@ export const make = Effect.gen(function* () {
       { concurrency: 2 },
     );
 
+    const aggregator = new UsageAggregator({
+      timeZone: "UTC",
+      sinceDay: "0000-01-01",
+      untilDay: "9999-12-31",
+      rates,
+      priceOverrides: createOverrideRateTable(settings.usagePriceOverrides),
+      modelAliases: resolveModelAliases(settings.usageModelAliases),
+      rateModel: (kind, model) => providerRateModels.get(kind)?.(model),
+    });
+
     for (const { provider, format, dir, fileName } of dirs) {
       const exists = yield* fileSystem
         .exists(dir)
         .pipe(Effect.catchCause(() => Effect.succeed(false)));
       if (!exists) continue;
 
-      // Claude names the file for the session; Codex embeds the id in a
-      // `rollout-<timestamp>-<id>.jsonl` name. A substring match covers both.
       const { files } = yield* Effect.promise(() =>
         listTranscriptFiles(dir, 0, fileName === undefined ? undefined : { fileName }),
       );
-      const matches = files.filter((file) => path.basename(file.path).includes(sessionId));
-      if (matches.length === 0) continue;
-
-      const aggregator = new UsageAggregator({
-        timeZone: "UTC",
-        sinceDay: "0000-01-01",
-        untilDay: "9999-12-31",
-        rates,
-        priceOverrides: createOverrideRateTable(settings.usagePriceOverrides),
-        modelAliases: resolveModelAliases(settings.usageModelAliases),
-        rateModel: (kind, model) => providerRateModels.get(kind)?.(model),
-      });
-
-      for (const file of matches) {
+      for (const file of files) {
+        if (!matches(file.path)) continue;
         const { records, update } = yield* readFileRecords(
           file.path,
           file.size,
@@ -2477,27 +2481,61 @@ export const make = Effect.gen(function* () {
         }
         for (const raw of records) {
           const record = correctedRecord(raw);
-          // A forked Codex rollout carries its ancestors' records too; only the
-          // ones belonging to this session count towards its cost.
-          if (record.sessionId === sessionId) aggregator.add(record);
+          const sourcePath = keep(record, file.path);
+          if (sourcePath !== null) aggregator.add(record, sourcePath);
         }
       }
-
-      if (cacheDirty) yield* schedulePersist;
-
-      const session = aggregator.finish().sessions.find((row) => row.sessionId === sessionId);
-      if (session === undefined) continue;
-
-      return {
-        sessionId,
-        totals: session.totals,
-        costUsd: session.costUsd,
-        costSource: session.costSource,
-        records: session.records,
-      } satisfies ThreadUsageCost;
     }
 
-    return null;
+    if (cacheDirty) yield* schedulePersist;
+    return aggregator.finish();
+  });
+
+  /** Prices one session for the readout inside a thread. */
+  const readSessionCost = Effect.fn("UsageService.readSessionCost")(function* (sessionId: string) {
+    if (sessionId.length === 0) return null;
+    // Claude names the file for the session; Codex embeds the id in a
+    // `rollout-<timestamp>-<id>.jsonl` name. A substring match covers both.
+    // A forked Codex rollout carries its ancestors' records too; only the
+    // ones belonging to this session count towards its cost.
+    const result = yield* aggregateSessionFiles(
+      (filePath) => path.basename(filePath).includes(sessionId),
+      (record) => (record.sessionId === sessionId ? "" : null),
+    );
+    const session = result.sessions.find((row) => row.sessionId === sessionId);
+    if (session === undefined) return null;
+    return {
+      sessionId,
+      totals: session.totals,
+      costUsd: session.costUsd,
+      costSource: session.costSource,
+      records: session.records,
+    } satisfies ThreadUsageCost;
+  });
+
+  /**
+   * Prices the records a turn's sessions wrote between its start and end. Claude keeps a
+   * session's subagent transcripts in `<session>/subagents/`, under the parent's session id.
+   */
+  const readTurnUsage = Effect.fn("UsageService.readTurnUsage")(function* (turn: {
+    readonly sessionIds: ReadonlyArray<string>;
+    readonly sinceMs: number;
+    readonly untilMs: number;
+  }) {
+    const sessionIds = new Set(turn.sessionIds.filter((id) => id.length > 0));
+    if (sessionIds.size === 0) return null;
+    const result = yield* aggregateSessionFiles(
+      (filePath) => [...sessionIds].some((id) => filePath.includes(id)),
+      (record, filePath) =>
+        sessionIds.has(record.sessionId) &&
+        record.timestampMs >= turn.sinceMs &&
+        record.timestampMs <= turn.untilMs
+          ? filePath.includes(`${path.sep}subagents${path.sep}`)
+            ? "subagents"
+            : ""
+          : null,
+    );
+    return summarizeTurnBuckets(result.buckets);
   });
 
   const readSpan = Effect.fn("UsageService.readSpan")(function* (span: {
@@ -2525,7 +2563,14 @@ export const make = Effect.gen(function* () {
     return summary.buckets;
   });
 
-  return { readSummary, readSessionCost, readSpan, refreshRates, awaitPersisted } as const;
+  return {
+    readSummary,
+    readSessionCost,
+    readTurnUsage,
+    readSpan,
+    refreshRates,
+    awaitPersisted,
+  } as const;
 });
 
 const encodeRevisionPayload = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));

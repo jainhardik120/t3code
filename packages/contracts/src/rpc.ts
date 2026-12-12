@@ -462,6 +462,8 @@ import {
 import {
   ThreadUsageCost,
   ThreadUsageCostInput,
+  TurnUsage,
+  TurnUsageInput,
   UsagePricing,
   UsageReadError,
   UsageSummary,
@@ -713,6 +715,7 @@ export const WS_METHODS = {
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
   serverGetThreadUsageCost: "server.getThreadUsageCost",
+  serverGetTurnUsage: "server.getTurnUsage",
   serverGetUsageWeeks: "server.getUsageWeeks",
   serverGetUsageWeekSlots: "server.getUsageWeekSlots",
 
@@ -2761,6 +2764,13 @@ const WsServerGetThreadUsageCostRpc = Rpc.make(WS_METHODS.serverGetThreadUsageCo
   error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
 });
 
+/** Cost of one turn of a thread. Null when no transcript here covers it. */
+const WsServerGetTurnUsageRpc = Rpc.make(WS_METHODS.serverGetTurnUsage, {
+  payload: TurnUsageInput,
+  success: Schema.NullOr(TurnUsage),
+  error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
+});
+
 const WsServerGetUsageWeekSlotsRpc = Rpc.make(WS_METHODS.serverGetUsageWeekSlots, {
   payload: UsageWeekSlotsInput,
   success: UsageWeekSlots,
@@ -3103,6 +3113,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeShellRpc,
   WsOrchestrationV2SubscribeThreadRpc,
   WsServerGetThreadUsageCostRpc,
+  WsServerGetTurnUsageRpc,
   WsServerGetUsageWeeksRpc,
   WsServerGetUsageWeekSlotsRpc,
   WsPushRegisterTokenRpc,

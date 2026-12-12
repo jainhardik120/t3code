@@ -24,6 +24,7 @@ import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Base64 from "effect/encoding/Base64";
@@ -136,6 +137,7 @@ import {
   EnvironmentAuthorizationError,
   PushRegistrationError,
   ThreadId,
+  type RunId,
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
   WS_METHODS,
@@ -2262,6 +2264,67 @@ export const layerWsRpc = (
         return yield* usage.readSessionCost(current.nativeId);
       });
 
+      /**
+       * Cost of one run: the transcript records its sessions wrote while it ran. A session can
+       * change between attempts (recovery, provider switch), so every attempt's session counts.
+       */
+      const readTurnUsage = Effect.fn("readTurnUsage")(function* (input: {
+        readonly threadId: ThreadId;
+        readonly runId: RunId;
+      }) {
+        const found = yield* Effect.gen(function* () {
+          const run = yield* projections.getRun(input.threadId, input.runId);
+          if (run === undefined) return null;
+          const { attempts } = yield* projections.getThreadRecords(input.threadId, ["attempts"]);
+          const runAttempts = attempts.filter((attempt) => attempt.runId === input.runId);
+          if (runAttempts.length === 0) return null;
+          const records = yield* projections.getThreadRecords(
+            input.threadId,
+            ["providerThreads", "providerTurns"],
+            {
+              providerThreadIds: runAttempts.map((attempt) => attempt.providerThreadId),
+              providerTurnAttemptIds: runAttempts.map((attempt) => attempt.id),
+            },
+          );
+          const sessionIds = new Set<string>();
+          for (const attempt of runAttempts) {
+            if (attempt.nativeThreadId !== undefined) sessionIds.add(attempt.nativeThreadId);
+          }
+          for (const thread of records.providerThreads) {
+            if (thread.nativeThreadRef?.nativeId) sessionIds.add(thread.nativeThreadRef.nativeId);
+          }
+          for (const turn of records.providerTurns) {
+            if (turn.nativeThreadRef?.nativeId) sessionIds.add(turn.nativeThreadRef.nativeId);
+          }
+          const lastUsage = records.providerTurns
+            .filter((turn) => turn.tokenUsage !== undefined)
+            .toSorted((a, b) => b.ordinal - a.ordinal)[0]?.tokenUsage;
+          const context =
+            lastUsage === undefined
+              ? undefined
+              : { usedTokens: lastUsage.usedTokens, maxTokens: lastUsage.maxTokens ?? null };
+          return { run, sessionIds, context };
+        }).pipe(Effect.catchCause(() => Effect.succeed(null)));
+        if (found === null) return null;
+        const { run, sessionIds, context } = found;
+        const startedAt = run.startedAt ?? run.requestedAt;
+        const nowMs = yield* Clock.currentTimeMillis;
+        const totals = yield* usage.readTurnUsage({
+          sessionIds: [...sessionIds],
+          sinceMs: DateTime.toEpochMillis(startedAt),
+          // Transcript lines are stamped by the provider's clock, a moment before T3 hears the end.
+          untilMs:
+            run.completedAt === null ? nowMs : DateTime.toEpochMillis(run.completedAt) + 2_000,
+        });
+        if (totals === null) return null;
+        return {
+          startedAt: DateTime.formatIso(startedAt),
+          completedAt: run.completedAt === null ? null : DateTime.formatIso(run.completedAt),
+          ...totals,
+          ...(context === undefined ? {} : { context }),
+        };
+      });
+
       // Webhook URLs start agents; expose them only to operate-scoped sessions while keeping tasks readable.
       const withVisibleWebhookUrls = (result: ScheduledTaskListResult): ScheduledTaskListResult =>
         currentSession.scopes.includes(AuthOrchestrationOperateScope)
@@ -3813,6 +3876,7 @@ export const layerWsRpc = (
           resourceTelemetry.readHistory(input),
         [WS_METHODS.serverGetUsageSummary]: (input) => readUsageSummary(input),
         [WS_METHODS.serverGetThreadUsageCost]: (input) => readThreadUsageCost(input),
+        [WS_METHODS.serverGetTurnUsage]: (input) => readTurnUsage(input),
         [WS_METHODS.serverGetUsageWeeks]: (_input) => usageWeeks.read,
         [WS_METHODS.serverGetUsageWeekSlots]: (input) => usageWeeks.readSlots(input),
         [WS_METHODS.chatgptGetOverview]: (_input) => chatgptGetOverview,

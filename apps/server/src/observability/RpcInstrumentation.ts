@@ -289,6 +289,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.subscribeServerLifecycle]: "server",
   [WS_METHODS.subscribeAuthAccess]: "auth",
   [WS_METHODS.serverGetThreadUsageCost]: "server",
+  [WS_METHODS.serverGetTurnUsage]: "server",
   [WS_METHODS.serverGetUsageWeeks]: "server",
   [WS_METHODS.serverGetUsageWeekSlots]: "server",
   [WS_METHODS.chatgptGetOverview]: "server",

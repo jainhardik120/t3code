@@ -144,6 +144,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverRefreshUsageRates]: AuthDiagnosticsReadScope,
   [WS_METHODS.serverSignalProcess]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverGetThreadUsageCost]: AuthDiagnosticsReadScope,
+  [WS_METHODS.serverGetTurnUsage]: AuthDiagnosticsReadScope,
   [WS_METHODS.serverGetUsageWeeks]: AuthDiagnosticsReadScope,
   [WS_METHODS.serverGetUsageWeekSlots]: AuthDiagnosticsReadScope,
   [WS_METHODS.chatgptGetOverview]: AuthOrchestrationReadScope,

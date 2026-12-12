@@ -2318,6 +2318,12 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverGetThreadUsageCost,
       staleTimeMs: 15_000,
     }),
+    // Read when its popover opens; a finished turn's records no longer change.
+    turnUsage: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:turn-usage",
+      tag: WS_METHODS.serverGetTurnUsage,
+      staleTimeMs: 60_000,
+    }),
     usageWeeks,
     usageWeekSlots: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:usage-week-slots",

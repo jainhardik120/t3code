@@ -5,6 +5,7 @@ import {
   IsoDateTime,
   NonBlankString,
   NonNegativeInt,
+  RunId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -273,6 +274,38 @@ export const ThreadUsageCost = Schema.Struct({
   records: NonNegativeInt,
 });
 export type ThreadUsageCost = typeof ThreadUsageCost.Type;
+
+export const TurnUsageInput = Schema.Struct({ threadId: ThreadId, runId: RunId });
+export type TurnUsageInput = typeof TurnUsageInput.Type;
+
+/** One model's share of a turn, for the main agent or its subagents. */
+export const TurnUsageModel = Schema.Struct({
+  model: TrimmedNonEmptyString,
+  subagent: Schema.Boolean,
+  totals: UsageTokenTotals,
+  costUsd: Schema.Number,
+  categoryCostUsd: Schema.optional(UsageCategoryCost),
+  /** Model requests, one per assistant message in the transcript. */
+  records: NonNegativeInt,
+});
+export type TurnUsageModel = typeof TurnUsageModel.Type;
+
+/** What one turn cost, priced from the transcript records written while it ran. */
+export const TurnUsage = Schema.Struct({
+  startedAt: IsoDateTime,
+  completedAt: Schema.NullOr(IsoDateTime),
+  totals: UsageTokenTotals,
+  costUsd: Schema.Number,
+  costSource: UsageCostSource,
+  records: NonNegativeInt,
+  /** Costliest first. */
+  models: Schema.Array(TurnUsageModel),
+  /** Context window use after the turn's last model request, as the provider reported it. */
+  context: Schema.optional(
+    Schema.Struct({ usedTokens: NonNegativeInt, maxTokens: Schema.NullOr(NonNegativeInt) }),
+  ),
+});
+export type TurnUsage = typeof TurnUsage.Type;
 
 /** One subscription week: what it cost here, and how much of the account's allowance was used anywhere. */
 export const UsageWeek = Schema.Struct({
