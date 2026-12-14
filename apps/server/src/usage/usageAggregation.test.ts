@@ -202,12 +202,13 @@ describe("UsageAggregator", () => {
 
 describe("project and session rollups", () => {
   it("anchors a session to the directory it started in", () => {
-    // Claude rewrites cwd when the agent changes directory mid-session; all of
-    // it belongs to the project the session opened in.
+    // Claude rewrites cwd when the agent changes directory mid-session, and a subagent
+    // transcript (same session id, later records) may be read before the main one.
+    const later = Date.parse("2026-08-07T09:00:00.000Z");
     const result = aggregate([
+      record({ sessionId: "s1", projectPath: "/home/dev/repo/web/src", timestampMs: later }),
       record({ sessionId: "s1", projectPath: "/home/dev/repo" }),
-      record({ sessionId: "s1", projectPath: "/home/dev/repo/packages/api" }),
-      record({ sessionId: "s1", projectPath: "/home/dev/repo/web/src" }),
+      record({ sessionId: "s1", projectPath: "/home/dev/repo/packages/api", timestampMs: later }),
     ]);
 
     expect(result.projects).toHaveLength(1);
@@ -289,7 +290,10 @@ describe("project and session rollups", () => {
   });
 
   it("keeps records with no declared project in their own row", () => {
-    const result = aggregate([record({ projectPath: "" }), record({ projectPath: "/home/dev/a" })]);
+    const result = aggregate([
+      record({ sessionId: "s0", projectPath: "" }),
+      record({ sessionId: "s1", projectPath: "/home/dev/a" }),
+    ]);
 
     expect(result.projects.map((row) => row.projectPath).toSorted()).toEqual(["", "/home/dev/a"]);
   });

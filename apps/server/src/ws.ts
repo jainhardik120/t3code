@@ -2303,18 +2303,42 @@ export const layerWsRpc = (
             lastUsage === undefined
               ? undefined
               : { usedTokens: lastUsage.usedTokens, maxTokens: lastUsage.maxTokens ?? null };
-          return { run, sessionIds, context };
+          // The running total spans every session the thread has used, not only this run's.
+          const { providerThreads } = yield* projections.getThreadRecords(
+            input.threadId,
+            ["providerThreads"],
+            {
+              providerThreadIds: [...new Set(attempts.map((attempt) => attempt.providerThreadId))],
+            },
+          );
+          const threadSessionIds = new Set<string>();
+          for (const attempt of attempts) {
+            if (attempt.nativeThreadId !== undefined) threadSessionIds.add(attempt.nativeThreadId);
+          }
+          for (const thread of providerThreads) {
+            if (thread.nativeThreadRef?.nativeId)
+              threadSessionIds.add(thread.nativeThreadRef.nativeId);
+          }
+          return { run, sessionIds, threadSessionIds, context };
         }).pipe(Effect.catchCause(() => Effect.succeed(null)));
         if (found === null) return null;
-        const { run, sessionIds, context } = found;
+        const { run, sessionIds, threadSessionIds, context } = found;
         const startedAt = run.startedAt ?? run.requestedAt;
         const nowMs = yield* Clock.currentTimeMillis;
         const totals = yield* usage.readTurnUsage({
           sessionIds: [...sessionIds],
+          threadSessionIds: [...threadSessionIds],
           sinceMs: DateTime.toEpochMillis(startedAt),
           // Transcript lines are stamped by the provider's clock, a moment before T3 hears the end.
           untilMs:
             run.completedAt === null ? nowMs : DateTime.toEpochMillis(run.completedAt) + 2_000,
+        });
+        yield* Effect.logWarning("DEBUGTURN2", {
+          sessionIds: [...sessionIds],
+          threadSessionIds: [...threadSessionIds],
+          startedAt: DateTime.formatIso(startedAt),
+          completedAt: run.completedAt,
+          totals: totals === null ? null : totals.costUsd,
         });
         if (totals === null) return null;
         return {

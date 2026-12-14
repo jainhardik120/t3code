@@ -205,6 +205,9 @@ interface FileMeta {
   isolated: boolean;
 }
 
+/** Tags thread records written before a turn, which count only towards its running total. */
+const EARLIER_TURNS_SOURCE = "earlier";
+
 const fileMetaCache = new WeakMap<CachedFile, FileMeta>();
 
 function getFileMeta(entry: CachedFile): FileMeta {
@@ -312,6 +315,8 @@ export class UsageService extends Context.Service<
     /** What the given sessions recorded in a time span, or null when nothing was. */
     readonly readTurnUsage: (turn: {
       readonly sessionIds: ReadonlyArray<string>;
+      /** Every session of the thread, for the running total up to the turn's end. */
+      readonly threadSessionIds: ReadonlyArray<string>;
       readonly sinceMs: number;
       readonly untilMs: number;
     }) => Effect.Effect<TurnUsageTotals | null, UsageReadError>;
@@ -2494,12 +2499,12 @@ export const make = Effect.gen(function* () {
   /** Prices one session for the readout inside a thread. */
   const readSessionCost = Effect.fn("UsageService.readSessionCost")(function* (sessionId: string) {
     if (sessionId.length === 0) return null;
-    // Claude names the file for the session; Codex embeds the id in a
-    // `rollout-<timestamp>-<id>.jsonl` name. A substring match covers both.
-    // A forked Codex rollout carries its ancestors' records too; only the
-    // ones belonging to this session count towards its cost.
+    // Claude names the file for the session (subagents: `<session>/subagents/agent-*.jsonl`);
+    // Codex embeds the id in a `rollout-<timestamp>-<id>.jsonl` name. A forked Codex rollout
+    // carries its ancestors' records too; only this session's records count towards its cost.
+    const subagentDir = `${path.sep}${sessionId}${path.sep}subagents${path.sep}`;
     const result = yield* aggregateSessionFiles(
-      (filePath) => path.basename(filePath).includes(sessionId),
+      (filePath) => path.basename(filePath).includes(sessionId) || filePath.includes(subagentDir),
       (record) => (record.sessionId === sessionId ? "" : null),
     );
     const session = result.sessions.find((row) => row.sessionId === sessionId);
@@ -2514,28 +2519,40 @@ export const make = Effect.gen(function* () {
   });
 
   /**
-   * Prices the records a turn's sessions wrote between its start and end. Claude keeps a
-   * session's subagent transcripts in `<session>/subagents/`, under the parent's session id.
+   * Prices the records a turn's sessions wrote between its start and end, plus everything the
+   * thread's sessions wrote up to its end. Claude keeps a session's subagent transcripts in
+   * `<session>/subagents/`, under the parent's session id.
    */
   const readTurnUsage = Effect.fn("UsageService.readTurnUsage")(function* (turn: {
     readonly sessionIds: ReadonlyArray<string>;
+    readonly threadSessionIds: ReadonlyArray<string>;
     readonly sinceMs: number;
     readonly untilMs: number;
   }) {
     const sessionIds = new Set(turn.sessionIds.filter((id) => id.length > 0));
     if (sessionIds.size === 0) return null;
+    const threadSessionIds = new Set([
+      ...sessionIds,
+      ...turn.threadSessionIds.filter((id) => id.length > 0),
+    ]);
     const result = yield* aggregateSessionFiles(
-      (filePath) => [...sessionIds].some((id) => filePath.includes(id)),
-      (record, filePath) =>
-        sessionIds.has(record.sessionId) &&
-        record.timestampMs >= turn.sinceMs &&
-        record.timestampMs <= turn.untilMs
-          ? filePath.includes(`${path.sep}subagents${path.sep}`)
-            ? "subagents"
-            : ""
-          : null,
+      (filePath) => [...threadSessionIds].some((id) => filePath.includes(id)),
+      (record, filePath) => {
+        if (!threadSessionIds.has(record.sessionId) || record.timestampMs > turn.untilMs) {
+          return null;
+        }
+        if (!sessionIds.has(record.sessionId) || record.timestampMs < turn.sinceMs) {
+          return EARLIER_TURNS_SOURCE;
+        }
+        return filePath.includes(`${path.sep}subagents${path.sep}`) ? "subagents" : "";
+      },
     );
-    return summarizeTurnBuckets(result.buckets);
+    const summary = summarizeTurnBuckets(
+      result.buckets.filter((bucket) => bucket.sourcePath !== EARLIER_TURNS_SOURCE),
+    );
+    if (summary === null) return null;
+    const threadCostUsd = result.buckets.reduce((sum, bucket) => sum + bucket.costUsd, 0);
+    return { ...summary, threadCostUsd };
   });
 
   const readSpan = Effect.fn("UsageService.readSpan")(function* (span: {

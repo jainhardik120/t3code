@@ -270,6 +270,7 @@ export interface PreAggregatedDayBucket {
 interface PreAggregatedGroup extends Contribution {
   readonly sessionId: string;
   readonly projectPath: string;
+  firstTimestampMs: number;
 }
 
 export interface PreAggregatedFileRollup {
@@ -342,9 +343,12 @@ export function preAggregateFileRecords(
       group = {
         sessionId: record.sessionId,
         projectPath,
+        firstTimestampMs: record.timestampMs,
         ...emptyContribution(),
       };
       entry.groups.set(groupKey, group);
+    } else if (record.timestampMs < group.firstTimestampMs) {
+      group.firstTimestampMs = record.timestampMs;
     }
     accumulateContribution(group, recordContribution(record, priced));
   }
@@ -507,9 +511,10 @@ interface HeldRecord {
 /** Deduplicates across the whole scan; Claude copies records into resumed/forked transcripts. */
 export class UsageAggregator {
   readonly #buckets = new Map<string, MutableBucket>();
-  readonly #projects = new Map<string, MutableGroup>();
+  /** Keyed by provider, session and raw cwd; folded into projects once every anchor is known. */
+  readonly #sessionPaths = new Map<string, MutableGroup>();
   readonly #sessions = new Map<string, MutableGroup>();
-  readonly #sessionProjects = new Map<string, string>();
+  readonly #sessionProjects = new Map<string, { path: string; timestampMs: number }>();
   readonly #seen = new Map<string, HeldRecord>();
   readonly #toDay: (timestampMs: number) => string | null;
   readonly #hourlyWindow: { readonly sinceTimeMs: number; readonly untilTimeMs: number } | null;
@@ -566,7 +571,7 @@ export class UsageAggregator {
       this.#outOfWindow += 1;
       return false;
     }
-    this.#anchorSession(record.sessionId, record.projectPath ?? "");
+    this.#anchorSession(record.sessionId, record.projectPath ?? "", record.timestampMs);
     // Keyed usage is counted in finish(), once all its copies are merged.
     if (record.dedupeKey === null) this.#accumulate(bucket, record);
     if (record.sessionId.length > 0) bucket.sessions.add(record.sessionId);
@@ -607,7 +612,7 @@ export class UsageAggregator {
     bucket.providerReportedRecords += entry.providerReportedRecords;
     for (const sessionId of entry.sessionIds) bucket.sessions.add(sessionId);
     for (const group of entry.groups) {
-      this.#anchorSession(group.sessionId, group.projectPath);
+      this.#anchorSession(group.sessionId, group.projectPath, group.firstTimestampMs);
       const { day, provider, model } = entry;
       const { sessionId, projectPath } = group;
       this.#rollUp({ day, provider, model, sessionId, projectPath }, group);
@@ -615,11 +620,14 @@ export class UsageAggregator {
     return true;
   }
 
-  // A session belongs to the directory it started in. Claude rewrites `cwd` whenever the agent
-  // changes directory, so the raw per-record path would split one repo into a row per folder.
-  #anchorSession(sessionId: string, projectPath: string): void {
-    if (sessionId.length > 0 && projectPath.length > 0 && !this.#sessionProjects.has(sessionId)) {
-      this.#sessionProjects.set(sessionId, projectPath);
+  // A session belongs to the directory its earliest record ran in. Claude rewrites `cwd` whenever
+  // the agent changes directory, and subagent transcripts (read in arbitrary order) share the
+  // parent's session id while running from subfolders, so first-read would pick a random folder.
+  #anchorSession(sessionId: string, projectPath: string, timestampMs: number): void {
+    if (sessionId.length === 0 || projectPath.length === 0) return;
+    const held = this.#sessionProjects.get(sessionId);
+    if (held === undefined || timestampMs < held.timestampMs) {
+      this.#sessionProjects.set(sessionId, { path: projectPath, timestampMs });
     }
   }
 
@@ -627,9 +635,33 @@ export class UsageAggregator {
   #rollUp(source: RollupSource, contribution: Contribution): void {
     const { sessionId } = source;
     if (sessionId.length > 0) this.#addToGroup(this.#sessions, sessionId, source, contribution);
-    const projectPath = this.#sessionProjects.get(sessionId) ?? source.projectPath;
-    const projectKey = `${source.provider}\u0000${projectPath}`;
-    this.#addToGroup(this.#projects, projectKey, source, contribution);
+    const pathKey = `${source.provider}\u0000${sessionId}\u0000${source.projectPath}`;
+    this.#addToGroup(this.#sessionPaths, pathKey, source, contribution);
+  }
+
+  #projectRollups(): Map<string, MutableGroup> {
+    const projects = new Map<string, MutableGroup>();
+    for (const [key, group] of this.#sessionPaths) {
+      const [provider = "", sessionId = "", rawPath = ""] = key.split("\u0000", 3);
+      const projectPath = this.#sessionProjects.get(sessionId)?.path ?? rawPath;
+      const projectKey = `${provider}\u0000${projectPath}`;
+      const held = projects.get(projectKey);
+      if (held === undefined) {
+        projects.set(projectKey, {
+          ...group,
+          totals: { ...group.totals },
+          models: new Set(group.models),
+          sessions: new Set(group.sessions),
+        });
+        continue;
+      }
+      accumulateContribution(held, group);
+      for (const model of group.models) held.models.add(model);
+      for (const id of group.sessions) held.sessions.add(id);
+      if (group.firstDay < held.firstDay) held.firstDay = group.firstDay;
+      if (group.lastDay > held.lastDay) held.lastDay = group.lastDay;
+    }
+    return projects;
   }
 
   #addToGroup(
@@ -796,7 +828,7 @@ export class UsageAggregator {
     );
 
     const projects: UsageProjectBucket[] = [];
-    for (const [key, group] of this.#projects) {
+    for (const [key, group] of this.#projectRollups()) {
       projects.push({
         projectPath: key.slice(key.indexOf("\u0000") + 1),
         provider: group.provider,
@@ -818,7 +850,7 @@ export class UsageAggregator {
     for (const [sessionId, group] of this.#sessions) {
       sessions.push({
         sessionId,
-        projectPath: this.#sessionProjects.get(sessionId) ?? "",
+        projectPath: this.#sessionProjects.get(sessionId)?.path ?? "",
         provider: group.provider,
         models: [...group.models].sort(),
         totals: group.totals,

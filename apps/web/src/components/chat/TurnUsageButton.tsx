@@ -115,6 +115,15 @@ function TurnUsageReport({ usage }: { readonly usage: TurnUsage }) {
           </span>
         </div>
         <p className="text-muted-foreground">{facts.join(" · ")}</p>
+        {usage.threadCostUsd === undefined ? null : (
+          <div className="mt-1 flex items-baseline justify-between gap-3">
+            <span className="text-muted-foreground">Thread total up to this turn</span>
+            <span className="font-medium text-foreground">
+              {formatUsd(usage.threadCostUsd)}
+              {estimated ? "*" : ""}
+            </span>
+          </div>
+        )}
       </div>
 
       {usage.context ? <TurnContext {...usage.context} /> : null}

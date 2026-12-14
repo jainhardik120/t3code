@@ -300,6 +300,8 @@ export const TurnUsage = Schema.Struct({
   records: NonNegativeInt,
   /** Costliest first. */
   models: Schema.Array(TurnUsageModel),
+  /** What the whole thread had cost by the end of this turn, this turn included. */
+  threadCostUsd: Schema.optional(Schema.Number),
   /** Context window use after the turn's last model request, as the provider reported it. */
   context: Schema.optional(
     Schema.Struct({ usedTokens: NonNegativeInt, maxTokens: Schema.NullOr(NonNegativeInt) }),
