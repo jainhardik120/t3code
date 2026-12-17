@@ -124,6 +124,7 @@ import {
   ThreadPullRequestBadgeControl,
   ThreadPullRequestsMiniList,
   ThreadWorktreeIndicator,
+  idleTerminalLabel,
   prStatusIndicator,
   terminalStatusFromRunningIds,
   type TerminalStatusIndicator,
@@ -138,7 +139,10 @@ import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
-import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
+import {
+  useThreadIdleTerminalIds,
+  useThreadRunningTerminalIds,
+} from "../../state/terminalSessions";
 import { InlineButton } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
@@ -320,6 +324,7 @@ function SidebarThreadTooltip({
   branchMismatch,
   terminalStatus,
   terminalProcessCount,
+  idleTerminalCount,
 }: {
   thread: SidebarThreadSummary;
   project: ProjectFaviconProject | null;
@@ -338,6 +343,7 @@ function SidebarThreadTooltip({
   } | null;
   terminalStatus: TerminalStatusIndicator | null;
   terminalProcessCount: number;
+  idleTerminalCount: number;
 }) {
   const driverKind = providerEntry?.driverKind ?? null;
   const worktreePath = thread.worktreePath?.trim();
@@ -437,14 +443,19 @@ function SidebarThreadTooltip({
             </div>
           </div>
         ) : null}
-        {terminalStatus ? (
+        {terminalStatus || idleTerminalCount > 0 ? (
           <div className="flex min-w-0 items-center gap-2">
             <TerminalIcon
               aria-hidden
-              className={cn("size-3 shrink-0", terminalStatus.colorClass)}
+              className={cn(
+                "size-3 shrink-0",
+                terminalStatus?.colorClass ?? "stroke-muted-foreground",
+              )}
             />
             <div className="min-w-0 truncate text-foreground/75">
-              {terminalProcessLabel(terminalProcessCount, m)}
+              {terminalStatus
+                ? terminalProcessLabel(terminalProcessCount, m)
+                : idleTerminalLabel(idleTerminalCount)}
             </div>
           </div>
         ) : null}
@@ -875,6 +886,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     environmentId: thread.environmentId,
     threadId: thread.id,
   });
+  const idleTerminalIds = useThreadIdleTerminalIds({
+    environmentId: thread.environmentId,
+    threadId: thread.id,
+  });
   const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds, messages);
   const terminalProcessCount = runningTerminalIds.length;
   const hasUnsentDraft = useThreadHasUnsentDraft(props.isRouteThread ? null : threadRef);
@@ -1046,6 +1061,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       branchMismatch={branchMismatch}
       terminalStatus={terminalStatus}
       terminalProcessCount={terminalProcessCount}
+      idleTerminalCount={idleTerminalIds.length}
     />
   );
 
@@ -1350,6 +1366,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <ThreadTerminalStatusButton
       threadRef={threadRef}
       terminalIds={runningTerminalIds}
+      idleTerminalIds={idleTerminalIds}
       onThreadActivate={onThreadActivate}
     />
   );
@@ -1610,7 +1627,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           </span>
         );
       case "terminals":
-        return runningTerminalIds.length > 0 || activityBadge !== null ? (
+        return runningTerminalIds.length > 0 ||
+          idleTerminalIds.length > 0 ||
+          activityBadge !== null ? (
           <>
             {terminalStatusIcon}
             {activityBadge}
@@ -2349,6 +2368,10 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
     environmentId: thread.environmentId,
     threadId: thread.id,
   });
+  const idleTerminalIds = useThreadIdleTerminalIds({
+    environmentId: thread.environmentId,
+    threadId: thread.id,
+  });
   const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds, messages);
   const [isFileDragOver, setIsFileDragOver] = useState(false);
   const onFileDropThreads = props.onFileDropThreads;
@@ -2383,6 +2406,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
             branchMismatch={branchMismatch}
             terminalStatus={terminalStatus}
             terminalProcessCount={runningTerminalIds.length}
+            idleTerminalCount={idleTerminalIds.length}
           />
         }
         render={

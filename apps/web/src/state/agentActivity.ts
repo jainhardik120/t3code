@@ -47,6 +47,9 @@ const threadActivityAtomFamily = Atom.family((key: string) => {
 export interface AgentActivitySummary {
   readonly label: string;
   readonly processCount: number;
+  /** No turn is running. */
+  readonly idle: boolean;
+  /** Idle, with the provider session still held; false when only a terminal is left. */
   readonly warm: boolean;
 }
 
@@ -60,13 +63,15 @@ const summaryAtomFamily = Atom.family((key: string) => {
         : {
             label: `${formatActivityBytes(thread.usage.residentBytes)} · ${formatActivityCpu(thread.usage.cpuPercent)}`,
             processCount: thread.usage.processCount,
-            warm: thread.runStatus === null,
+            idle: thread.runStatus === null,
+            warm: thread.runStatus === null && thread.session !== null,
           };
     if (
       previous !== null &&
       next !== null &&
       previous.label === next.label &&
       previous.processCount === next.processCount &&
+      previous.idle === next.idle &&
       previous.warm === next.warm
     ) {
       return previous;

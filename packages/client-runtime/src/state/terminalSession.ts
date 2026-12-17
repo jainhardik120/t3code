@@ -84,6 +84,18 @@ export function selectRunningSubprocessTerminalIds(
     .map((session) => session.target.terminalId);
 }
 
+/** Terminals whose shell is open at its prompt, with no command running in it. */
+export function selectIdleTerminalIds(
+  sessions: ReadonlyArray<KnownTerminalSession>,
+): ReadonlyArray<string> {
+  return sessions
+    .filter(
+      ({ state }) =>
+        !state.hasRunningSubprocess && (state.status === "starting" || state.status === "running"),
+    )
+    .map((session) => session.target.terminalId);
+}
+
 export const EMPTY_TERMINAL_BUFFER_STATE = Object.freeze<TerminalBufferState>({
   pid: null,
   supportsConditionalWrites: false,

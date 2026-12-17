@@ -1042,6 +1042,11 @@ export function terminalStatusFromRunningIds(
   };
 }
 
+/** English only: self-hosted feature. */
+export function idleTerminalLabel(count: number): string {
+  return count === 1 ? "1 idle terminal" : `${count} idle terminals`;
+}
+
 function synchronizeTerminalPulse(event: AnimationEvent<SVGSVGElement>) {
   if (event.animationName !== "status-pulse") return;
 
@@ -1055,24 +1060,30 @@ function synchronizeTerminalPulse(event: AnimationEvent<SVGSVGElement>) {
 export function ThreadTerminalStatusButton({
   threadRef,
   terminalIds,
+  idleTerminalIds,
   onThreadActivate,
 }: {
   threadRef: ScopedThreadRef;
   terminalIds: readonly string[];
+  /** Shown, without the pulse, only when no terminal is running a command. */
+  idleTerminalIds: readonly string[];
   onThreadActivate: (threadRef: ScopedThreadRef) => void;
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const terminalId = terminalIds[0];
+  const terminalId = terminalIds[0] ?? idleTerminalIds[0];
   if (terminalId === undefined) return null;
   const status = terminalStatusFromRunningIds(terminalIds, messages);
-  const label = gt`${plural(
+  const runningLabel = gt`${plural(
     { count: terminalIds.length },
     {
       one: part`${{ count: terminalIds.length }} terminal process running. Open terminal`,
       other: part`${{ count: terminalIds.length }} terminal processes running. Open terminal`,
     },
   )}`;
+  const label = status
+    ? runningLabel
+    : `${idleTerminalLabel(idleTerminalIds.length)}. Open terminal`;
   return (
     <SharedTooltipTrigger
       render={
@@ -1082,7 +1093,7 @@ export function ThreadTerminalStatusButton({
           data-testid={`sidebar-terminal-status-${threadRef.threadId}`}
           className={cn(
             "inline-flex shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none hover:opacity-80 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-            status?.colorClass,
+            status?.colorClass ?? "text-muted-foreground",
           )}
           onPointerEnter={preloadThreadTerminalDrawer}
           onFocus={preloadThreadTerminalDrawer}
@@ -1099,7 +1110,7 @@ export function ThreadTerminalStatusButton({
       label={label}
     >
       <TerminalIcon
-        className="size-3.5 motion-safe:animate-status-pulse"
+        className={cn("size-3.5", status?.pulse && "motion-safe:animate-status-pulse")}
         onAnimationStart={synchronizeTerminalPulse}
       />
     </SharedTooltipTrigger>

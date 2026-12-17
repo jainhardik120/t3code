@@ -7,7 +7,7 @@ import type { AgentActivitySummary } from "../../state/agentActivity";
 import { useForceStopThread } from "../chat/useForceStopThread";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
-/** Memory and CPU of the thread's agent process tree, with a stop control on hover. */
+/** Memory and CPU of the thread's agent and terminal processes, with a stop control on hover. */
 export function SidebarThreadActivity(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -17,7 +17,7 @@ export function SidebarThreadActivity(props: {
     props.environmentId,
   );
   const stopping = stoppingThreadId === props.threadId;
-  const description = `${props.summary.processCount} agent ${props.summary.processCount === 1 ? "process" : "processes"}${props.summary.warm ? ", kept warm after the last turn" : ""}`;
+  const description = `${props.summary.processCount} ${props.summary.processCount === 1 ? "process" : "processes"}${props.summary.warm ? ", agent kept warm after the last turn" : ""}`;
 
   return (
     <span className="inline-flex shrink-0 items-center gap-0.5">
@@ -27,7 +27,7 @@ export function SidebarThreadActivity(props: {
             <span
               className={cn(
                 "inline-flex items-center gap-1 font-mono tabular-nums",
-                props.summary.warm && "text-muted-foreground/70",
+                props.summary.idle && "text-muted-foreground/70",
               )}
             />
           }

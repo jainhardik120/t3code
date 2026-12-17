@@ -3,6 +3,7 @@ import {
   combineTerminalSessionState,
   EMPTY_TERMINAL_BUFFER_STATE,
   EMPTY_TERMINAL_SESSION_STATE,
+  selectIdleTerminalIds,
   selectRunningSubprocessTerminalIds,
   type KnownTerminalSession,
   type TerminalSessionState,
@@ -273,25 +274,36 @@ export function useTerminalDrawerSessions(environmentId: EnvironmentId, threadId
   );
 }
 
-const EMPTY_RUNNING_TERMINAL_IDS: ReadonlyArray<string> = [];
+const EMPTY_TERMINAL_IDS: ReadonlyArray<string> = [];
 
-export function useThreadRunningTerminalIds(input: {
+interface ThreadTerminalsInput {
   readonly environmentId: EnvironmentId | null;
   readonly threadId: ThreadId | null;
-}): ReadonlyArray<string> {
+}
+
+function useThreadTerminalIds(
+  input: ThreadTerminalsInput,
+  select: (sessions: ReadonlyArray<KnownTerminalSession>) => ReadonlyArray<string>,
+): ReadonlyArray<string> {
   const canRead = useEnvironmentScope(input.environmentId, AuthTerminalReadScope);
   const encoded = useAtomValue(
     input.environmentId === null || !canRead
       ? NO_KNOWN_TERMINAL_SESSIONS_ATOM
       : knownTerminalSessionsAtom(input.environmentId, input.threadId),
     (sessions) => {
-      const ids = selectRunningSubprocessTerminalIds(sessions ?? []);
+      const ids = select(sessions ?? []);
       return ids.length === 0 ? "" : JSON.stringify(ids);
     },
   );
-  return encoded === ""
-    ? EMPTY_RUNNING_TERMINAL_IDS
-    : (JSON.parse(encoded) as ReadonlyArray<string>);
+  return encoded === "" ? EMPTY_TERMINAL_IDS : (JSON.parse(encoded) as ReadonlyArray<string>);
+}
+
+export function useThreadRunningTerminalIds(input: ThreadTerminalsInput): ReadonlyArray<string> {
+  return useThreadTerminalIds(input, selectRunningSubprocessTerminalIds);
+}
+
+export function useThreadIdleTerminalIds(input: ThreadTerminalsInput): ReadonlyArray<string> {
+  return useThreadTerminalIds(input, selectIdleTerminalIds);
 }
 
 // A string so status updates that keep every label notify no one.
