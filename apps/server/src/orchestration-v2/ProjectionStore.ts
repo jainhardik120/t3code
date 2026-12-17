@@ -711,6 +711,15 @@ export interface ProjectionStoreV2Shape {
     readonly threadId: ThreadId;
     readonly itemId: TurnItemId;
   }) => Effect.Effect<OrchestrationV2TurnItem | null, ProjectionStoreV2Error>;
+  /** The command item whose input is `command`, started nearest `startedAt`, in a thread or its subagents. */
+  readonly findCommandItem: (input: {
+    readonly threadId: ThreadId;
+    readonly command: string;
+    readonly startedAt: DateTime.Utc;
+  }) => Effect.Effect<
+    { readonly threadId: ThreadId; readonly itemId: TurnItemId } | null,
+    ProjectionStoreV2Error
+  >;
   readonly getMessagesById: (
     threadId: ThreadId,
     messageIds: ReadonlyArray<MessageId>,
@@ -8208,6 +8217,45 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError(controlReadError(threadId)),
       );
 
+    const findCommandItem: ProjectionStoreV2Shape["findCommandItem"] = (input) => {
+      const startedAt = DateTime.formatIso(input.startedAt);
+      // An item is last updated at or after its shell starts, give or take an approval or a slow
+      // write. The bound keeps SQLite from parsing the payload of every older command.
+      const updatedSince = DateTime.formatIso(DateTime.subtract(input.startedAt, { minutes: 10 }));
+      return sql<{ thread_id: string; turn_item_id: string }>`
+        WITH RECURSIVE threads(thread_id) AS (
+          SELECT ${input.threadId}
+          UNION
+          SELECT subagent.child_thread_id
+          FROM orchestration_v2_projection_subagents AS subagent
+          JOIN threads ON subagent.thread_id = threads.thread_id
+          WHERE subagent.child_thread_id IS NOT NULL
+        )
+        SELECT thread_id, turn_item_id
+        FROM orchestration_v2_projection_turn_items
+        WHERE thread_id IN (SELECT thread_id FROM threads)
+          AND type = 'command_execution'
+          AND updated_at >= ${updatedSince}
+          AND trim(json_extract(payload_json, '$.input'), ${JAVASCRIPT_TRIM_WHITESPACE})
+            = ${input.command.trim()}
+        ORDER BY abs(
+          julianday(ifnull(json_extract(payload_json, '$.startedAt'), updated_at))
+            - julianday(${startedAt})
+        )
+        LIMIT 1
+      `.pipe(
+        Effect.map((rows) =>
+          rows[0] === undefined
+            ? null
+            : {
+                threadId: ThreadId.make(rows[0].thread_id),
+                itemId: TurnItemId.make(rows[0].turn_item_id),
+              },
+        ),
+        Effect.mapError(controlReadError(input.threadId)),
+      );
+    };
+
     // A run fork shows its source's history through the fork run without copying it, and every
     // run fork below it shows that history too. Returns the last source run live forks show, with
     // and without `leavingForkId`.
@@ -12322,6 +12370,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       hasPendingDelegatedCompletion: readOnReader(hasPendingDelegatedCompletion),
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),
       getTurnItem: readOnReader(getTurnItem),
+      findCommandItem: readOnReader(findCommandItem),
       getMessagesById: readOnReader(getMessagesById),
       getForkSourceRunIds: readOnReader(getForkSourceRunIds),
       getThreadRecords: (threadId, fields, filter) =>

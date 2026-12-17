@@ -1,4 +1,4 @@
-import type { AgentActivityProcess } from "@t3tools/contracts";
+import { type AgentActivityProcess, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -33,15 +33,18 @@ describe("agentShellCommand", () => {
 });
 
 describe("findCommandProcessNode", () => {
-  it("finds the shell running a command and totals its subtree", () => {
+  it("finds the shell running a command, totals its subtree, and hands the command to descendants", () => {
+    const commandItem = { threadId: ThreadId.make("t-1"), itemId: TurnItemId.make("item-1") };
     const tree = buildAgentProcessTree([
       proc(10, 1, "claude --model haiku"),
-      proc(11, 10, CLAUDE_SHELL, 4),
+      { ...proc(11, 10, CLAUDE_SHELL, 4), commandItem },
       proc(12, 11, "pgrep -af sleep 900", 6),
     ]);
-    const node = findCommandProcessNode(tree, "  pgrep -af 'sleep 900' || true\n");
+    const node = findCommandProcessNode(tree, commandItem.itemId);
     expect(node?.process.pid).toBe(11);
     expect(node?.total).toMatchObject({ residentBytes: 10, count: 2 });
-    expect(findCommandProcessNode(tree, "ls")).toBeNull();
+    expect(node?.children[0]?.commandItem).toBe(commandItem);
+    expect(tree[0]?.commandItem).toBeUndefined();
+    expect(findCommandProcessNode(tree, TurnItemId.make("item-2"))).toBeNull();
   });
 });

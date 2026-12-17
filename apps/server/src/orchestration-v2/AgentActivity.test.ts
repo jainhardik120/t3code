@@ -7,11 +7,13 @@ import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
 import {
+  agentShellInput,
   attributeProcesses,
   buildAgentActivitySnapshot,
   parseProcStat,
   procStartTimeMs,
   threadTagFromEnviron,
+  wireCommand,
   withScopeOwners,
 } from "./AgentActivity.ts";
 
@@ -96,6 +98,21 @@ describe("parseProcStat", () => {
     expect(parseProcStat("garbage")).toBeNull();
     // Whole seconds, like the native monitor, so kill identities match.
     expect(procStartTimeMs(1_793_570_000, 3601234)).toBe((1_793_570_000 + 36012) * 1000);
+  });
+});
+
+describe("agentShellInput", () => {
+  it("recovers Claude's command from behind its loader in either quoting", () => {
+    const loader = `/bin/bash -c source /h/.claude/shell-snapshots/snapshot-bash-1.sh 2>/dev/null || true && { ${"unalias x; ".repeat(150)}} && `;
+    const tail = " < /dev/null && pwd -P >| /tmp/claude-1-cwd";
+    const command = "grep -E '^[0-9]+$' a | head";
+    const escaped = `${loader}eval '${command.replaceAll("'", "'\\''")}'${tail}`;
+    const doubled = `${loader}eval '${command.replaceAll("'", `'"'"'`)}'${tail}`;
+    expect(agentShellInput(escaped)).toBe(command);
+    expect(agentShellInput(doubled)).toBe(command);
+    expect(wireCommand(doubled)).toBe("bash -c eval 'grep -E '\\''^[0-9]+$'\\'' a | head'");
+    expect(agentShellInput("/bin/bash -lc pnpm test")).toBe("pnpm test");
+    expect(agentShellInput("node server.js")).toBeNull();
   });
 });
 

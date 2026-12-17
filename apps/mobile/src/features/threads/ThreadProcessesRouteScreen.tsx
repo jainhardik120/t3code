@@ -3,7 +3,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import {
   agentProcessLabel,
-  agentShellCommand,
   type AgentProcessNode,
   buildAgentProcessTree,
   formatActivityBytes,
@@ -35,7 +34,6 @@ import { useThreadAgentActivity } from "../../state/agentActivity";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useThreadVisibleTurnItems } from "../../state/use-thread-detail";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 
 type Props = StaticScreenProps<{ readonly environmentId: string; readonly threadId: string }>;
@@ -50,7 +48,6 @@ export function ThreadProcessesRouteScreen(props: Props) {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const activity = useThreadAgentActivity(environmentId, threadId);
-  const turnItems = useThreadVisibleTurnItems({ environmentId, threadId });
   const canSignal = useAtomValue(serverEnvironment.signalProcess.permissionAtom(environmentId));
   const signalProcess = useAtomCommand(serverEnvironment.signalProcess, {
     label: "agent process signal",
@@ -65,17 +62,6 @@ export function ThreadProcessesRouteScreen(props: Props) {
   const [expandedOverrides, setExpandedOverrides] = useState<ReadonlyMap<string, boolean>>(
     () => new Map(),
   );
-
-  const commandItemIdByInput = new Map<string, string>();
-  for (const entry of turnItems) {
-    if (entry.item.type === "command_execution") {
-      commandItemIdByInput.set(entry.item.input.trim(), entry.sourceItemId);
-    }
-  }
-  const commandItemIdFor = (process: AgentActivityProcess) => {
-    const command = agentShellCommand(process);
-    return command === null ? undefined : commandItemIdByInput.get(command.trim());
-  };
 
   const signal = async (process: AgentActivityProcess, signalName: ServerProcessSignal) => {
     setBusyKey(processKey(process));
@@ -167,7 +153,7 @@ export function ThreadProcessesRouteScreen(props: Props) {
                 const key = processKey(process);
                 const guard = isAgentGuardProcess(process);
                 const hasChildren = node.children.length > 0;
-                const commandItemId = commandItemIdFor(process);
+                const { commandItem } = node;
                 const usage =
                   hasChildren && !expanded
                     ? `${formatActivityCpu(node.total.cpuPercent)} · ${formatActivityBytes(node.total.residentBytes)} · ${node.total.count} processes`
@@ -182,11 +168,12 @@ export function ThreadProcessesRouteScreen(props: Props) {
                       className="min-w-0 flex-1 flex-row items-center gap-2"
                       accessibilityRole="button"
                       onPress={() => {
-                        if (commandItemId !== undefined) {
+                        if (commandItem !== undefined) {
                           navigation.navigate("ThreadCommandDetails", {
                             environmentId: String(environmentId),
-                            threadId: String(threadId),
-                            itemId: commandItemId,
+                            threadId: String(commandItem.threadId),
+                            itemId: String(commandItem.itemId),
+                            processThreadId: String(threadId),
                           });
                         } else if (hasChildren) {
                           setExpandedOverrides((current) => new Map(current).set(key, !expanded));
@@ -220,7 +207,7 @@ export function ThreadProcessesRouteScreen(props: Props) {
                         <Text numberOfLines={1} className="text-xs text-foreground-muted">
                           {usage}
                           {guard ? " · stops the agent if T3 exits" : ""}
-                          {commandItemId !== undefined ? " · tap for details" : ""}
+                          {commandItem !== undefined ? " · tap for details" : ""}
                         </Text>
                       </View>
                     </Pressable>

@@ -4,6 +4,7 @@ import type {
   EnvironmentId,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2TurnItem,
+  ThreadId,
 } from "@t3tools/contracts";
 import {
   turnItemDetailRevision,
@@ -63,6 +64,8 @@ interface CommandDetailsDialogProps {
   readonly environmentId: EnvironmentId;
   readonly source?: TurnItemSource | undefined;
   readonly workspaceRoot: string | undefined;
+  /** The thread its processes are counted under, when not the item's own (a subagent's command). */
+  readonly processThreadId?: ThreadId | undefined;
   readonly onClose: () => void;
 }
 
@@ -146,6 +149,7 @@ export function CommandDetailsDialog({
   environmentId,
   workspaceRoot,
   source,
+  processThreadId,
   onClose,
 }: CommandDetailsDialogProps) {
   const wireItem = projectedItem.item as CommandItem;
@@ -216,11 +220,17 @@ export function CommandDetailsDialog({
         }));
   const exitCode = item.exitCode;
   // Background commands keep running after their tool call returns, so look regardless of status.
-  const activity = useThreadAgentActivity(environmentId, projectedItem.sourceThreadId);
+  const activity = useThreadAgentActivity(
+    environmentId,
+    processThreadId ?? projectedItem.sourceThreadId,
+  );
   const processNode =
     activity === null
       ? null
-      : findCommandProcessNode(buildAgentProcessTree(activity.processes), item.input);
+      : findCommandProcessNode(
+          buildAgentProcessTree(activity.processes),
+          projectedItem.sourceItemId,
+        );
   const stepProcesses = processNode
     ? matchProcessesToSteps(parsed.steps, flattenProcessNodes(processNode.children))
     : new Map<AgentActivityProcess, string>();

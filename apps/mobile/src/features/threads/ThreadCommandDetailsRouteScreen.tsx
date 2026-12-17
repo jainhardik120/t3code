@@ -16,7 +16,12 @@ import {
   formatCommandDuration,
 } from "@t3tools/client-runtime/command-details";
 import { turnItemNeedsDetailFetch } from "@t3tools/client-runtime/work-log/item-detail";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type OrchestrationV2ProjectedTurnItem,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts";
 import { parseShellCommand } from "@t3tools/shared/shellCommand";
 import type React from "react";
 import { useEffect, useRef } from "react";
@@ -36,6 +41,8 @@ type Props = StaticScreenProps<{
   readonly environmentId: string;
   readonly threadId: string;
   readonly itemId: string;
+  /** The thread its processes are counted under, when not `threadId` (a subagent's command). */
+  readonly processThreadId?: string;
 }>;
 
 const FOLLOW_SLACK = 24;
@@ -46,10 +53,30 @@ export function ThreadCommandDetailsRouteScreen(props: Props) {
   const threadId = ThreadId.make(props.route.params.threadId);
   const insets = useSafeAreaInsets();
   const turnItems = useThreadVisibleTurnItems({ environmentId, threadId });
-  const projected = turnItems.find(
-    (entry) =>
-      entry.sourceItemId === props.route.params.itemId && entry.item.type === "command_execution",
+  const itemId = TurnItemId.make(props.route.params.itemId);
+  const loaded = turnItems.find(
+    (entry) => entry.sourceItemId === itemId && entry.item.type === "command_execution",
   );
+  // A process can run a command from history that is not loaded, or from a subagent's thread.
+  const lookup = useEnvironmentQuery(
+    loaded
+      ? null
+      : orchestrationEnvironment.turnItem({
+          environmentId,
+          input: { threadId, itemId, revision: "live" },
+        }),
+  );
+  const projected: OrchestrationV2ProjectedTurnItem | undefined =
+    loaded ??
+    (lookup.data?.item
+      ? {
+          position: 0,
+          visibility: "local",
+          sourceThreadId: threadId,
+          sourceItemId: itemId,
+          item: lookup.data.item,
+        }
+      : undefined);
   const wireItem = projected?.item.type === "command_execution" ? projected.item : null;
   const detail = useTurnItemDetail(
     projected && wireItem && turnItemNeedsDetailFetch(wireItem)
@@ -92,12 +119,17 @@ export function ThreadCommandDetailsRouteScreen(props: Props) {
   const rawOutput = background.data?.text ?? liveText ?? item?.output;
   const streams = rawOutput === undefined ? null : commandOutputStreams(rawOutput);
 
-  const activity = useThreadAgentActivity(environmentId, sourceThreadId);
+  const activity = useThreadAgentActivity(
+    environmentId,
+    props.route.params.processThreadId === undefined
+      ? sourceThreadId
+      : ThreadId.make(props.route.params.processThreadId),
+  );
   const parsed = item ? parseShellCommand(item.input) : null;
   const processNode =
     activity === null || item === null
       ? null
-      : findCommandProcessNode(buildAgentProcessTree(activity.processes), item.input);
+      : findCommandProcessNode(buildAgentProcessTree(activity.processes), itemId);
   const runningPaths = new Set(
     processNode && parsed
       ? matchProcessesToSteps(parsed.steps, flattenProcessNodes(processNode.children)).values()
@@ -111,7 +143,9 @@ export function ThreadCommandDetailsRouteScreen(props: Props) {
     return (
       <SettingsScreen title="Command">
         <View className="p-5">
-          <Text className="text-foreground-muted">This command is no longer in the thread.</Text>
+          <Text className="text-foreground-muted">
+            {lookup.isPending ? "Loading…" : "This command is no longer in the thread."}
+          </Text>
         </View>
       </SettingsScreen>
     );

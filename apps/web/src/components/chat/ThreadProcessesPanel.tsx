@@ -1,10 +1,8 @@
 /* oxlint-disable t3code/no-untranslated-copy -- self-hosted feature, English only */
 import { useAtomValue } from "@effect/atom-react";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type {
   AgentActivityProcess,
   EnvironmentId,
-  OrchestrationV2ProjectedTurnItem,
   ServerProcessSignal,
   ThreadId,
 } from "@t3tools/contracts";
@@ -25,10 +23,9 @@ import { useState } from "react";
 
 import { useHomePathDisplay } from "../../hooks/useHomePathDisplay";
 import { cn } from "../../lib/utils";
-import { useQuietThreadVisibleTurnItems } from "../../state/entities";
 import {
   agentProcessLabel,
-  agentShellCommand,
+  type AgentProcessCommandItem,
   type AgentProcessNode,
   buildAgentProcessTree,
   formatActivityBytes,
@@ -41,7 +38,7 @@ import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { CommandDetailsDialog } from "./CommandDetailsDialog";
+import { ProcessCommandDialog } from "./ProcessCommandDialog";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { THREAD_DETAILS_PANEL_ICON_CLASS } from "./threadDetailsPanelStyles";
@@ -58,10 +55,7 @@ export function ThreadProcessesPanel(props: {
 }) {
   const activity = useThreadAgentActivity(props.environmentId, props.threadId);
   const homePathDisplay = useHomePathDisplay();
-  const turnItems = useQuietThreadVisibleTurnItems(
-    scopeThreadRef(props.environmentId, props.threadId),
-  );
-  const [openCommand, setOpenCommand] = useState<OrchestrationV2ProjectedTurnItem | null>(null);
+  const [openCommand, setOpenCommand] = useState<AgentProcessCommandItem | null>(null);
   const { canForceStop, stoppingThreadId, forceStopThread } = useForceStopThread(
     props.environmentId,
   );
@@ -79,26 +73,15 @@ export function ThreadProcessesPanel(props: {
 
   const dialog =
     openCommand === null ? null : (
-      <CommandDetailsDialog
-        projectedItem={openCommand}
+      <ProcessCommandDialog
+        commandItem={openCommand}
         environmentId={props.environmentId}
+        threadId={props.threadId}
         workspaceRoot={props.workspaceRoot}
         onClose={() => setOpenCommand(null)}
       />
     );
   if (activity === null || activity.processes.length === 0) return dialog;
-
-  // Command items are never streamed, so the quiet projection carries them whole.
-  const commandByInput = new Map<string, OrchestrationV2ProjectedTurnItem>();
-  for (const entry of turnItems) {
-    if (entry.item.type === "command_execution") {
-      commandByInput.set(entry.item.input.trim(), entry as OrchestrationV2ProjectedTurnItem);
-    }
-  }
-  const commandFor = (process: AgentActivityProcess) => {
-    const command = agentShellCommand(process);
-    return command === null ? undefined : commandByInput.get(command.trim());
-  };
 
   const signal = async (process: AgentActivityProcess, signalName: ServerProcessSignal) => {
     if (signalingKey !== null) return;
@@ -190,7 +173,7 @@ export function ThreadProcessesPanel(props: {
             const signalable = canSignal && !guard;
             const hasChildren = node.children.length > 0;
             const showTotal = hasChildren && !expanded;
-            const command = commandFor(process);
+            const command = node.commandItem;
             const chevron = (
               <ChevronRightIcon
                 aria-hidden

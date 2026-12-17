@@ -2,6 +2,7 @@ import type {
   AgentActivityProcess,
   AgentActivityThread,
   HostResourcesSnapshot,
+  TurnItemId,
 } from "@t3tools/contracts";
 import type { ShellStep } from "@t3tools/shared/shellCommand";
 import * as DateTime from "effect/DateTime";
@@ -80,8 +81,12 @@ export function agentProcessLabel(process: AgentActivityProcess): string {
   return [bin.split("/").pop(), ...rest].join(" ");
 }
 
+export type AgentProcessCommandItem = NonNullable<AgentActivityProcess["commandItem"]>;
+
 export interface AgentProcessNode {
   readonly process: AgentActivityProcess;
+  /** The transcript command this process runs or descends from. */
+  readonly commandItem: AgentProcessCommandItem | undefined;
   readonly children: ReadonlyArray<AgentProcessNode>;
   /** This process plus every descendant. */
   readonly total: {
@@ -103,13 +108,19 @@ export function buildAgentProcessTree(
     siblings.push(process);
     childrenOf.set(process.ppid, siblings);
   }
-  const build = (process: AgentActivityProcess, seen: ReadonlySet<number>): AgentProcessNode => {
+  const build = (
+    process: AgentActivityProcess,
+    seen: ReadonlySet<number>,
+    inherited: AgentProcessCommandItem | undefined,
+  ): AgentProcessNode => {
     const nextSeen = new Set(seen).add(process.pid);
+    const commandItem = process.commandItem ?? inherited;
     const children = (childrenOf.get(process.pid) ?? [])
       .filter((child) => !nextSeen.has(child.pid))
-      .map((child) => build(child, nextSeen));
+      .map((child) => build(child, nextSeen, commandItem));
     return {
       process,
+      commandItem,
       children,
       total: children.reduce(
         (sum, child) => ({
@@ -123,7 +134,7 @@ export function buildAgentProcessTree(
   };
   return processes
     .filter((process) => !pids.has(process.ppid) || process.ppid === process.pid)
-    .map((process) => build(process, new Set()));
+    .map((process) => build(process, new Set(), undefined));
 }
 
 export function flattenProcessNodes(
@@ -132,15 +143,14 @@ export function flattenProcessNodes(
   return nodes.flatMap((node) => [node.process, ...flattenProcessNodes(node.children)]);
 }
 
-/** The process subtree running `command`, with its combined usage; null once it exits. */
+/** The process subtree running a transcript command, with its combined usage; null once it exits. */
 export function findCommandProcessNode(
   roots: ReadonlyArray<AgentProcessNode>,
-  command: string,
+  itemId: TurnItemId,
 ): AgentProcessNode | null {
-  const wanted = command.trim();
   for (const node of roots) {
-    if (agentShellCommand(node.process)?.trim() === wanted) return node;
-    const nested = findCommandProcessNode(node.children, command);
+    if (node.process.commandItem?.itemId === itemId) return node;
+    const nested = findCommandProcessNode(node.children, itemId);
     if (nested !== null) return nested;
   }
   return null;

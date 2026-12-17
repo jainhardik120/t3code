@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { NonNegativeInt, PositiveInt, ProjectId, ThreadId } from "./baseSchemas.ts";
+import { NonNegativeInt, PositiveInt, ProjectId, ThreadId, TurnItemId } from "./baseSchemas.ts";
 import {
   OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ShellThreadStatus,
@@ -32,6 +32,8 @@ export const AgentActivityProcess = Schema.Struct({
   cpuPercent: Schema.Number,
   residentBytes: NonNegativeInt,
   runTimeMs: NonNegativeInt,
+  /** The transcript command this shell runs; a subagent's lives in its own child thread. */
+  commandItem: Schema.optional(Schema.Struct({ threadId: ThreadId, itemId: TurnItemId })),
 });
 export type AgentActivityProcess = typeof AgentActivityProcess.Type;
 

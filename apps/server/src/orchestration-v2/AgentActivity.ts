@@ -2,17 +2,18 @@
 // inherit it via /proc/<pid>/environ; the agent's systemd scope also catches processes it
 // detached or that rewrote their environment (Chrome). Shared provider servers stay untagged.
 // Without /proc (macOS, Windows) nothing is attributed.
-import type {
-  AgentActivityProcess,
-  AgentActivitySnapshot,
-  AgentActivityThread,
-  AgentActivityUsage,
-  HostResourcesSnapshot,
-  OrchestrationProjectShell,
-  OrchestrationV2ThreadShell,
-  ResourceTelemetryProcess,
-  ServerProcessSignal,
-  ServerSignalProcessResult,
+import {
+  type AgentActivityProcess,
+  type AgentActivitySnapshot,
+  type AgentActivityThread,
+  type AgentActivityUsage,
+  type HostResourcesSnapshot,
+  type OrchestrationProjectShell,
+  type OrchestrationV2ThreadShell,
+  type ResourceTelemetryProcess,
+  type ServerProcessSignal,
+  type ServerSignalProcessResult,
+  ThreadId,
 } from "@t3tools/contracts";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -26,6 +27,7 @@ import * as Schema from "effect/Schema";
 
 import * as HostResources from "../resourceTelemetry/HostResources.ts";
 import * as ResourceTelemetry from "../resourceTelemetry/ResourceTelemetry.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
@@ -63,6 +65,8 @@ const COUNTED_CATEGORIES = new Set([
 ]);
 const CHILD_CATEGORIES = new Set(["server-child", "provider-root", "terminal-root"]);
 const MAX_COMMAND_LENGTH = 1000;
+// A shell can outrun the projection of its item, so a miss is only final after this.
+const COMMAND_ITEM_RETRY_MS = 60_000;
 // USER_HZ is 100 on every mainstream Linux build and is not exposed to Node.
 const CLOCK_TICKS_PER_SECOND = 100;
 
@@ -77,6 +81,26 @@ type ActivityProcess = Pick<
   | "residentBytes"
   | "runTimeMs"
 >;
+
+/**
+ * The command an agent's shell was asked to run, or null for any other process. Claude passes it
+ * as `eval '…'` behind a loader of well over a thousand characters, quoting `'` as `'\''` or `'"'"'`.
+ */
+export function agentShellInput(command: string): string | null {
+  const wrapped =
+    /^\S*sh -l?c source \S*\/shell-snapshots\/.*?\beval '((?:[^']|'\\''|'"'"')*)'/s.exec(command);
+  if (wrapped) return wrapped[1]!.replace(/'\\''|'"'"'/g, "'");
+  return /^(?:\S*\/)?(?:ba|z)?sh -l?c (.+)$/s.exec(command)?.[1] ?? null;
+}
+
+/** Bounds a command for the wire, dropping the loader first so the cut never lands before the command. */
+export function wireCommand(command: string): string {
+  if (!command.includes("/shell-snapshots/")) return command.slice(0, MAX_COMMAND_LENGTH);
+  const input = agentShellInput(command);
+  return input === null
+    ? command.slice(0, MAX_COMMAND_LENGTH)
+    : `bash -c eval '${input.slice(0, MAX_COMMAND_LENGTH).replaceAll("'", "'\\''")}'`;
+}
 
 /** Fields of `/proc/<pid>/stat`; the name is parenthesized and may contain spaces. */
 export function parseProcStat(text: string) {
@@ -182,6 +206,7 @@ export function buildAgentActivitySnapshot(input: {
   readonly processes: ReadonlyArray<ActivityProcess>;
   readonly tags: ReadonlyMap<number, string | null>;
   readonly sessions: ReadonlyArray<ProviderSessionManager.LiveProviderSession>;
+  readonly commandItems?: ReadonlyMap<number, AgentActivityProcess["commandItem"]>;
 }): AgentActivitySnapshot {
   const counted = input.processes.filter((process) => COUNTED_CATEGORIES.has(process.category));
   const owners = attributeProcesses(counted, input.tags);
@@ -249,12 +274,13 @@ export function buildAgentActivitySnapshot(input: {
       processes: processes
         .toSorted((left, right) => left.identity.startTimeMs - right.identity.startTimeMs)
         .map((process): AgentActivityProcess => ({
+          commandItem: input.commandItems?.get(process.identity.pid),
           pid: process.identity.pid,
           startTimeMs: process.identity.startTimeMs,
           ppid: process.ppid,
           depth: depthOf(process),
           name: process.name,
-          command: process.command.slice(0, MAX_COMMAND_LENGTH),
+          command: wireCommand(process.command),
           cpuPercent: Math.round(process.cpuPercent * 10) / 10,
           residentBytes: process.residentBytes,
           runTimeMs: process.runTimeMs,
@@ -279,6 +305,7 @@ export function buildAgentActivitySnapshot(input: {
 const make = Effect.fn("makeAgentActivity")(function* () {
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
   const telemetry = yield* ResourceTelemetry.ResourceTelemetry;
   const hostResources = yield* HostResources.HostResources;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -299,8 +326,43 @@ const make = Effect.fn("makeAgentActivity")(function* () {
     );
   };
 
+  const commandItemCache = new Map<string, AgentActivityProcess["commandItem"]>();
+  const findCommandItem = Effect.fn("AgentActivity.findCommandItem")(function* (
+    process: ActivityProcess,
+    threadId: string | null,
+  ) {
+    const command = threadId === null ? null : agentShellInput(process.command);
+    if (threadId === null || command === null) return undefined;
+    const key = `${process.identity.pid}:${process.identity.startTimeMs}`;
+    if (commandItemCache.has(key)) return commandItemCache.get(key);
+    const item = yield* projections
+      .findCommandItem({
+        threadId: ThreadId.make(threadId),
+        command,
+        startedAt: DateTime.makeUnsafe(process.identity.startTimeMs),
+      })
+      .pipe(Effect.orElseSucceed(() => null));
+    if (item !== null || process.runTimeMs > COMMAND_ITEM_RETRY_MS) {
+      commandItemCache.set(key, item ?? undefined);
+    }
+    return item ?? undefined;
+  });
+
   const readProcText = (pid: number, file: string) =>
     fileSystem.readFileString(`/proc/${pid}/${file}`).pipe(Effect.option);
+  const commandLine = (cmdline: Option.Option<string>, name: string) =>
+    Option.match(cmdline, {
+      onNone: () => name,
+      onSome: (text) => text.replaceAll("\0", " ").trim() || name,
+    });
+  // Telemetry deliberately drops arguments, so diagnostics never hold them. Not cached: a forked
+  // child shows its parent's command line until it execs.
+  const withCommandLine = (process: ActivityProcess) =>
+    CHILD_CATEGORIES.has(process.category)
+      ? readProcText(process.identity.pid, "cmdline").pipe(
+          Effect.map((cmdline) => ({ ...process, command: commandLine(cmdline, process.name) })),
+        )
+      : Effect.succeed(process);
   const bootTimeSeconds = yield* Effect.cached(
     fileSystem.readFileString("/proc/stat").pipe(
       Effect.option,
@@ -340,10 +402,7 @@ const make = Effect.fn("makeAgentActivity")(function* () {
           ppid: stat.ppid,
           category: "server-child",
           name: stat.name,
-          command: Option.match(cmdline, {
-            onNone: () => stat.name,
-            onSome: (text) => text.replaceAll("\0", " ").trim() || stat.name,
-          }),
+          command: commandLine(cmdline, stat.name),
           cpuPercent:
             previous !== undefined && elapsedMs > 0
               ? (((stat.cpuTicks - previous.cpuTicks) * 1_000) /
@@ -427,7 +486,11 @@ const make = Effect.fn("makeAgentActivity")(function* () {
             DateTime.toEpochMillis(yield* DateTime.now),
           )
         : { detached: [], scopes: [] };
-    const processes = [...snapshot.processes, ...detached];
+    const tracked: ReadonlyArray<ActivityProcess> =
+      platform === "linux"
+        ? yield* Effect.forEach(snapshot.processes, withCommandLine, { concurrency: 16 })
+        : snapshot.processes;
+    const processes = [...tracked, ...detached];
     const children = processes.filter((process) => CHILD_CATEGORIES.has(process.category));
     const environTags = new Map<number, string | null>();
     if (platform === "linux") {
@@ -441,8 +504,14 @@ const make = Effect.fn("makeAgentActivity")(function* () {
         children.map((child) => `${child.identity.pid}:${child.identity.startTimeMs}`),
       );
       for (const key of tagCache.keys()) if (!live.has(key)) tagCache.delete(key);
+      for (const key of commandItemCache.keys()) if (!live.has(key)) commandItemCache.delete(key);
     }
     const tags = withScopeOwners(scopes, environTags);
+    const commandItems = new Map<number, AgentActivityProcess["commandItem"]>();
+    for (const child of children) {
+      const { pid } = child.identity;
+      commandItems.set(pid, yield* findCommandItem(child, tags.get(pid) ?? null));
+    }
     const [shell, projects, host, readAt, sessions] = yield* Effect.all([
       threadManagement.getShellSnapshot({ location: "active" }),
       projectStore.listShells(),
@@ -458,6 +527,7 @@ const make = Effect.fn("makeAgentActivity")(function* () {
       processes,
       tags,
       sessions,
+      commandItems,
     });
   }).pipe(Effect.mapError((cause) => new AgentActivityReadError({ cause })));
 
