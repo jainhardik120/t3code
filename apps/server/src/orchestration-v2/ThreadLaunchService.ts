@@ -1,10 +1,12 @@
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import * as ContainerAgentCatalog from "../containerAgents/ContainerAgentCatalog.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
   type ChatAttachment,
+  type ContainerAgentSelection,
   type MessageId,
   type ModelSelection,
   type OrchestrationV2Actor,
@@ -135,6 +137,8 @@ export interface ThreadLaunchInput {
   readonly delegatedFrom?: OrchestrationV2DelegatedFrom;
   /** The workflow run this thread is an agent step of. */
   readonly workflowRun?: OrchestrationV2WorkflowOrigin;
+  /** Runs the new thread as this container agent, in the agent's folder instead of a workspace. */
+  readonly containerAgent?: ContainerAgentSelection;
 }
 
 type PreparationInput = Pick<
@@ -334,6 +338,7 @@ const make = Effect.gen(function* () {
   const threads = yield* ThreadManagement.ThreadManagementService;
   const eventSink = yield* EventSink.EventSinkV2;
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
+  const containerAgents = yield* Effect.serviceOption(ContainerAgentCatalog.ContainerAgentCatalog);
   const taskFolders = yield* TaskFolders.TaskFolders;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -1514,6 +1519,12 @@ const make = Effect.gen(function* () {
           }),
         ),
       );
+      if (input.reuseExistingThread === true && input.containerAgent !== undefined) {
+        return yield* mapError(
+          input,
+          "update-thread",
+        )("A container agent starts only in a new thread.");
+      }
       if (input.reuseExistingThread === true && input.threadId === undefined) {
         return yield* mapError(
           input,
@@ -1563,22 +1574,49 @@ const make = Effect.gen(function* () {
           yield* validateReusableThread(input, candidateThreadId);
         }
 
+        const { containerAgent } = input;
+        const container =
+          containerAgent === undefined
+            ? undefined
+            : yield* Option.match(containerAgents, {
+                onNone: () =>
+                  Effect.fail(
+                    mapError(
+                      input,
+                      "provision-worktree",
+                    )("This server cannot run container agents."),
+                  ),
+                onSome: (catalog) =>
+                  catalog
+                    .provision({
+                      threadId: candidateThreadId,
+                      projectId: input.projectId,
+                      selection: containerAgent,
+                    })
+                    .pipe(
+                      Effect.mapError(mapError(input, "provision-worktree", candidateThreadId)),
+                    ),
+              });
         const workspaceStrategy: ThreadLaunchWorkspaceStrategy =
-          input.workspaceStrategy.type === "root" && Option.isNone(launchReceipt)
-            ? Option.match(
-                yield* managedFolders
-                  .folderForThread({
-                    projectId: input.projectId,
-                    threadId: candidateThreadId,
-                    text: input.initialMessage?.text ?? input.title,
-                  })
-                  .pipe(Effect.mapError(mapError(input, "provision-worktree", candidateThreadId))),
-                {
-                  onNone: () => input.workspaceStrategy,
-                  onSome: (worktreePath) => ({ type: "existing_worktree", worktreePath }),
-                },
-              )
-            : input.workspaceStrategy;
+          container !== undefined
+            ? { type: "existing_worktree", worktreePath: container.workspace }
+            : input.workspaceStrategy.type === "root" && Option.isNone(launchReceipt)
+              ? Option.match(
+                  yield* managedFolders
+                    .folderForThread({
+                      projectId: input.projectId,
+                      threadId: candidateThreadId,
+                      text: input.initialMessage?.text ?? input.title,
+                    })
+                    .pipe(
+                      Effect.mapError(mapError(input, "provision-worktree", candidateThreadId)),
+                    ),
+                  {
+                    onNone: () => input.workspaceStrategy,
+                    onSome: (worktreePath) => ({ type: "existing_worktree", worktreePath }),
+                  },
+                )
+              : input.workspaceStrategy;
         const initialBranch = yield* Effect.interruptible(
           launchBranch(workspaceStrategy, project.workspaceRoot),
         );
@@ -1639,6 +1677,7 @@ const make = Effect.gen(function* () {
                   ? {}
                   : { delegatedFrom: input.delegatedFrom }),
                 ...(input.workflowRun === undefined ? {} : { workflowRun: input.workflowRun }),
+                ...(container === undefined ? {} : { containerAgent: container.containerAgent }),
                 createdBy: input.createdBy,
                 creationSource: input.creationSource,
                 ...(initialMessage === undefined

@@ -22,6 +22,7 @@ import {
   type OrchestrationV2TurnItem,
   type ProviderThreadId,
   type ProviderTurnId,
+  ContainerAgentError,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -3781,6 +3782,25 @@ export const layerWithOptions = (
                   dropMcpCredentialReservation(input.threadId, mcpCredentialId);
                 }
               });
+              if (adapter.runsContainerAgents !== true) {
+                const openFailed = (cause: unknown) =>
+                  new ProviderSessionOpenError({
+                    instanceId: input.modelSelection.instanceId,
+                    providerSessionId: input.providerSessionId,
+                    cause,
+                  });
+                const thread = yield* projectionStore
+                  .getThread(input.threadId)
+                  .pipe(Effect.mapError(openFailed));
+                if (thread.containerAgent !== undefined) {
+                  return yield* openFailed(
+                    new ContainerAgentError({
+                      operation: "run",
+                      detail: "This thread runs as a container agent, which only Claude supports.",
+                    }),
+                  );
+                }
+              }
               const sessionScope = yield* Scope.fork(sessionScopes);
               // Keep port discovery scanning while any provider session is open, including ACP/Muse.
               if (Option.isSome(portDiscovery)) {

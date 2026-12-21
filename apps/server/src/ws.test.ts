@@ -202,6 +202,7 @@ import * as UsageService from "./usage/UsageService.ts";
 import * as UsageWeeks from "./usage/UsageWeeks.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
+import * as ContainerAgentCatalog from "./containerAgents/ContainerAgentCatalog.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
 import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
 import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalWrites.ts";
@@ -1706,6 +1707,7 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
   Layer.mock(TaskFolders.TaskFolders)({}),
   Layer.mock(ThreadWorktreeRestore)({}),
+  Layer.mock(ContainerAgentCatalog.ContainerAgentCatalog)({}),
   Layer.mock(LayoutCommandApprovalWrites.LayoutCommandApprovalWrites)({}),
   Layer.mock(WorkspaceFileSystem.WorkspaceFileSystem)({}),
   Layer.mock(WorktreeSetupTracker.WorktreeSetupTracker)({}),
@@ -3384,6 +3386,7 @@ it.effect(
           Layer.mock(TaskFolders.TaskFolders)({
             layoutCommands: () => Effect.succeed({ commands: [{ ...approval, approved: true }] }),
           }),
+          Layer.mock(ContainerAgentCatalog.ContainerAgentCatalog)({}),
           Layer.mock(LayoutCommandApprovalWrites.LayoutCommandApprovalWrites)({
             set: (input) => Effect.sync(() => void recorded.push(input)),
           }),

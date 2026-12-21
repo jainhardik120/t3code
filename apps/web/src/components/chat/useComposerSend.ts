@@ -966,6 +966,22 @@ export function useComposerSend(input: ComposerSendInput) {
 
       return;
     }
+    const containerAgent = isLocalDraftThread ? draftThread?.containerAgent : undefined;
+    // Each of these would start the agent outside its container, or not at all.
+    if (containerAgent && multipleModelSelections !== null) {
+      setThreadError(
+        activeThread.id,
+        m(msg("A container agent runs with one model. Choose a single model and send again.")),
+      );
+      return;
+    }
+    if (containerAgent && ctxSelectedProvider !== "claudeAgent") {
+      setThreadError(
+        activeThread.id,
+        m(msg("Container agents run on Claude. Choose a Claude model and send again.")),
+      );
+      return;
+    }
     const composerHoldsOnlyText =
       composerImages.length === 0 &&
       composerFiles.length === 0 &&
@@ -1623,6 +1639,14 @@ export function useComposerSend(input: ComposerSendInput) {
                       worktreePath: activeThread.worktreePath,
                       createdAt: activeThread.createdAt,
                       ...(sendGroup ? { group: sendGroup } : {}),
+                      ...(containerAgent
+                        ? {
+                            containerAgent: {
+                              name: containerAgent.name,
+                              parameters: containerAgent.parameters,
+                            },
+                          }
+                        : {}),
                     },
                   }
                 : {

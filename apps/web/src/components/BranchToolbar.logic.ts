@@ -98,11 +98,14 @@ export function shouldShowComposerContextStrip(input: {
   hasActiveProject: boolean;
   isGitRepo: boolean;
   showEnvironmentIndicator: boolean;
+  runsInContainer?: boolean;
 }): boolean {
   // A new thread always shows the strip, since it names the permissions the first send uses.
   return (
     input.hasActiveProject &&
     (input.isDraftHeroState ||
+      // Always named: what the agent can see and reach differs from any other thread.
+      input.runsInContainer === true ||
       (input.persistInActiveThreads && (input.isGitRepo || input.showEnvironmentIndicator)))
   );
 }

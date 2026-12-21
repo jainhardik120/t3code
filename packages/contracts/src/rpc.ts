@@ -131,6 +131,13 @@ import {
   WorkspaceTaskFolderResult,
 } from "./workspaceFolders.ts";
 import {
+  ContainerAgentError,
+  ContainerAgentsApproveInput,
+  ContainerAgentsListInput,
+  ContainerAgentsListResult,
+  ContainerAgentsSaveSecretsInput,
+} from "./containerAgents.ts";
+import {
   AgentSessionImportInput,
   AgentSessionImportProjectChangedError,
   AgentSessionImportProjectNotFoundError,
@@ -572,6 +579,9 @@ export const WS_METHODS = {
   workspaceAddTaskFolderRepository: "workspace.addTaskFolderRepository",
   workspaceLayoutCommands: "workspace.layoutCommands",
   workspaceApproveLayoutCommands: "workspace.approveLayoutCommands",
+  containerAgentsList: "containerAgents.list",
+  containerAgentsApprove: "containerAgents.approve",
+  containerAgentsSaveSecrets: "containerAgents.saveSecrets",
   filesystemGetMetadata: "filesystem.getMetadata",
   agentSessionsScan: "agentSessions.scan",
   agentSessionsImport: "agentSessions.import",
@@ -1946,6 +1956,24 @@ const WsWorkspaceApproveLayoutCommandsRpc = Rpc.make(WS_METHODS.workspaceApprove
   error: Schema.Union([TaskFolderError, EnvironmentAuthorizationError]),
 });
 
+const WsContainerAgentsListRpc = Rpc.make(WS_METHODS.containerAgentsList, {
+  payload: ContainerAgentsListInput,
+  success: ContainerAgentsListResult,
+  error: Schema.Union([ContainerAgentError, EnvironmentAuthorizationError]),
+});
+
+const WsContainerAgentsSaveSecretsRpc = Rpc.make(WS_METHODS.containerAgentsSaveSecrets, {
+  payload: ContainerAgentsSaveSecretsInput,
+  success: ContainerAgentsListResult,
+  error: Schema.Union([ContainerAgentError, EnvironmentAuthorizationError]),
+});
+
+const WsContainerAgentsApproveRpc = Rpc.make(WS_METHODS.containerAgentsApprove, {
+  payload: ContainerAgentsApproveInput,
+  success: ContainerAgentsListResult,
+  error: Schema.Union([ContainerAgentError, EnvironmentAuthorizationError]),
+});
+
 const WsAgentSessionsScanRpc = Rpc.make(WS_METHODS.agentSessionsScan, {
   payload: AgentSessionScanInput,
   success: AgentSessionScanResult,
@@ -3016,6 +3044,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkspaceAddTaskFolderRepositoryRpc,
   WsWorkspaceLayoutCommandsRpc,
   WsWorkspaceApproveLayoutCommandsRpc,
+  WsContainerAgentsListRpc,
+  WsContainerAgentsApproveRpc,
+  WsContainerAgentsSaveSecretsRpc,
   WsFilesystemGetMetadataRpc,
   WsAgentSessionsScanRpc,
   WsAgentSessionsImportRpc,

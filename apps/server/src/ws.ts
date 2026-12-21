@@ -2,6 +2,7 @@ import {
   AgentToolsListError,
   GitCommandError,
   OrchestrationDispatchCommandError,
+  ContainerAgentError,
 } from "@t3tools/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -276,6 +277,7 @@ import { deletePendingAttachment, issueAttachmentUploadUrl } from "./assets/Atta
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
 import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
+import * as ContainerAgentCatalog from "./containerAgents/ContainerAgentCatalog.ts";
 import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalWrites.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
@@ -2186,6 +2188,7 @@ export const layerWsRpc = (
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
       const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
       const taskFolders = yield* TaskFolders.TaskFolders;
+      const containerAgentCatalog = yield* ContainerAgentCatalog.ContainerAgentCatalog;
       const layoutCommandApprovalWrites =
         yield* LayoutCommandApprovalWrites.LayoutCommandApprovalWrites;
       const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
@@ -3185,6 +3188,9 @@ export const layerWsRpc = (
                         interactionMode: input.interactionMode,
                         workspaceStrategy,
                         ...(input.group === undefined ? {} : { group: input.group }),
+                        ...(input.containerAgent === undefined
+                          ? {}
+                          : { containerAgent: input.containerAgent }),
                         ...(input.initialMessage === undefined
                           ? {}
                           : {
@@ -4291,6 +4297,30 @@ export const layerWsRpc = (
               layoutCommandApprovalWrites.set({ projectId: input.projectId, ...approval }),
             { discard: true },
           ).pipe(Effect.andThen(taskFolders.layoutCommands(input.projectId))),
+        [WS_METHODS.containerAgentsList]: (input) =>
+          containerAgentCatalog.list(input.projectId).pipe(Effect.map((agents) => ({ agents }))),
+        [WS_METHODS.containerAgentsSaveSecrets]: (input) =>
+          containerAgentCatalog.saveSecrets(input).pipe(Effect.map((agents) => ({ agents }))),
+        // As above: only a person's client session approves an agent's files.
+        [WS_METHODS.containerAgentsApprove]: (input) =>
+          layoutCommandApprovalWrites
+            .set({
+              projectId: input.projectId,
+              kind: ContainerAgentCatalog.approvalKind(input.name),
+              command: input.reviewText,
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ContainerAgentError({
+                    operation: "start",
+                    detail: "Could not save the approval.",
+                    cause,
+                  }),
+              ),
+              Effect.andThen(containerAgentCatalog.list(input.projectId)),
+              Effect.map((agents) => ({ agents })),
+            ),
         [WS_METHODS.attachmentsCreateUploadUrl]: (input) => issueAttachmentUploadUrl(input),
         [WS_METHODS.attachmentsDelete]: (input) => deletePendingAttachment(input.attachmentId),
         [WS_METHODS.agentSessionsScan]: () => agentSessionScanner.scan,

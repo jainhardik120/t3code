@@ -150,7 +150,12 @@ import {
   type ThreadId,
   resolveIdleCompaction,
   isDelegatedAppThread,
+  ContainerAgentError,
 } from "@t3tools/contracts";
+import {
+  ContainerAgentRuntime,
+  type ContainerAgentSession,
+} from "../../containerAgents/ContainerAgentRuntime.ts";
 
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure note filter.
@@ -862,6 +867,7 @@ export interface ClaudeAgentSdkQueryOpenInput {
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];
   /** Reports the step the CLI is on before the turn can start, such as `mcp`; `undefined` ends it. */
   readonly onStartupPhase?: (phase: string | undefined) => Effect.Effect<void>;
+  readonly onProcessExit?: Effect.Effect<void>;
 }
 
 export interface ClaudeAgentSdkQuerySession {
@@ -1991,6 +1997,8 @@ export const layerQueryRunner: Layer.Layer<
         const releaseAgent = portDiscovery.trackAgent();
         child.once("exit", releaseAgent);
         child.on("error", releaseAgent);
+        const { onProcessExit } = input;
+        if (onProcessExit !== undefined) child.once("exit", () => void runFork(onProcessExit));
         processExited = child.exitCode !== null || child.signalCode != null;
         processExit = new Promise<void>((resolve) => {
           if (processExited) resolve();
@@ -6553,10 +6561,81 @@ export interface ClaudeAdapterV2Options {
   readonly installationGate?: ProviderInstallationGate.ProviderInstallationGate["Service"];
 }
 
+const CONTAINER_BROWSER_SERVER = "browser";
+/** Above the browser's own limit, so its account of a frozen page arrives. */
+const CONTAINER_BROWSER_TIMEOUT_MS = 150_000;
+
+/**
+ * What a containerised agent may take from the host's query: the conversation and the user's
+ * choices. Host paths, settings, MCP servers, and T3's own instructions stay out.
+ */
+export function containerClaudeQueryOptions(input: {
+  readonly host: ClaudeAgentSdkQueryOptions;
+  readonly session: Pick<
+    ContainerAgentSession,
+    "spec" | "command" | "args" | "browserUrl" | "claudeHome"
+  >;
+  readonly selectionSettings: ClaudeSdkSettings;
+  readonly environment: NodeJS.ProcessEnv;
+}): ClaudeAgentSdkQueryOptions {
+  const { host, session } = input;
+  const { spec } = session;
+  const thinkingDisplay = host.extraArgs?.["thinking-display"];
+  return {
+    model: host.model,
+    permissionMode: host.permissionMode,
+    tools: spec.tools === undefined ? CLAUDE_CODE_PRESET_TOOLS : [...spec.tools],
+    // Claude's web tools run partly on Anthropic's side, so the network gate cannot stop them.
+    disallowedTools: [...spec.disallowedTools, ...(spec.internet ? [] : ["WebSearch", "WebFetch"])],
+    systemPrompt: spec.prompt,
+    strictMcpConfig: true,
+    ...(session.browserUrl === undefined
+      ? {}
+      : {
+          mcpServers: {
+            [CONTAINER_BROWSER_SERVER]: {
+              type: "http" as const,
+              url: session.browserUrl,
+              timeout: CONTAINER_BROWSER_TIMEOUT_MS,
+            },
+          },
+          allowedTools: [`mcp__${CONTAINER_BROWSER_SERVER}`],
+        }),
+    extraArgs: {
+      "disable-slash-commands": null,
+      ...(thinkingDisplay === undefined ? {} : { "thinking-display": thinkingDisplay }),
+    },
+    settings: input.selectionSettings,
+    pathToClaudeCodeExecutable: session.command,
+    executableArgs: [...session.args],
+    // Read by the docker client, which passes on a short list of names, and by the host's own
+    // read of the conversation's history.
+    env: { ...input.environment, CLAUDE_CONFIG_DIR: session.claudeHome },
+    ...(host.title === undefined ? {} : { title: host.title }),
+    ...(host.resume === undefined ? { sessionId: host.sessionId } : { resume: host.resume }),
+    ...(host.resumeSessionAt === undefined ? {} : { resumeSessionAt: host.resumeSessionAt }),
+    ...(host.includePartialMessages === undefined
+      ? {}
+      : { includePartialMessages: host.includePartialMessages }),
+    ...(host.effort === undefined ? {} : { effort: host.effort }),
+    ...(host.thinking === undefined ? {} : { thinking: host.thinking }),
+    ...(host.canUseTool === undefined ? {} : { canUseTool: host.canUseTool }),
+    ...(host.allowDangerouslySkipPermissions === undefined
+      ? {}
+      : { allowDangerouslySkipPermissions: host.allowDangerouslySkipPermissions }),
+    ...(host.onUserDialog === undefined ? {} : { onUserDialog: host.onUserDialog }),
+    ...(host.supportedDialogKinds === undefined
+      ? {}
+      : { supportedDialogKinds: host.supportedDialogKinds }),
+    ...(host.hooks?.Stop === undefined ? {} : { hooks: { Stop: host.hooks.Stop } }),
+  };
+}
+
 export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   adapterOptions: ClaudeAdapterV2Options,
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  const containerAgents = yield* Effect.serviceOption(ContainerAgentRuntime);
   const gatewaySignInRequired = (threadId: ThreadId, server: string) =>
     mcpSessions
       .read(threadId)
@@ -6800,6 +6879,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
     driver: CLAUDE_PROVIDER,
+    runsContainerAgents: true,
     getCapabilities: Effect.fn("ClaudeAdapterV2.getCapabilities")(function () {
       return Effect.succeed(ClaudeProviderCapabilitiesV2);
     }),
@@ -15177,7 +15257,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : claudeSdkLaunchArgSettings(launchArgSettings),
             mcpOverrides.sdkSettings,
           );
-          const queryOptions = makeClaudeQueryOptions({
+          const hostQueryOptions = makeClaudeQueryOptions({
             agentFeedback: turnInput.agentFeedback ?? "off",
             modelSelection: turnInput.modelSelection,
             modelCatalog: catalog,
@@ -15230,7 +15310,37 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
           });
-          if (shouldResume) {
+          let containerSession: ContainerAgentSession | undefined;
+          if (turnInput.appThread.containerAgent !== undefined) {
+            if (Option.isNone(containerAgents)) {
+              return yield* new ContainerAgentError({
+                operation: "run",
+                detail: "This server cannot run container agents.",
+              });
+            }
+            yield* reportStartupPhase("container");
+            containerSession = yield* containerAgents.value.open({
+              threadId: turnInput.threadId,
+              claudeBinary: adapterOptions.settings.binaryPath,
+              loginHome: homePath,
+              hasEnvironmentKey:
+                adapterOptions.environment.ANTHROPIC_API_KEY !== undefined ||
+                adapterOptions.environment.CLAUDE_CODE_OAUTH_TOKEN !== undefined,
+            });
+          }
+          const queryOptions =
+            containerSession === undefined
+              ? hostQueryOptions
+              : containerClaudeQueryOptions({
+                  host: hostQueryOptions,
+                  session: containerSession,
+                  selectionSettings: {
+                    ...compiledSelection.settings,
+                    showThinkingSummaries: true,
+                  } as ClaudeSdkSettings,
+                  environment: adapterOptions.environment,
+                });
+          if (shouldResume && containerSession === undefined) {
             yield* adoptClaudeSessionTaskList({
               environment: adapterOptions.environment,
               cwd: turnInput.runtimePolicy.cwd,
@@ -15257,6 +15367,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   options: queryOptions,
                   ...(turnInput.resume ? { resume: true } : {}),
                   onStartupPhase: (phase) => reportStartupPhase(phase ?? openPhase),
+                  ...(containerSession === undefined
+                    ? {}
+                    : { onProcessExit: containerSession.release }),
                 })
                 .pipe(
                   Effect.map((querySession) => ({ program, querySession })),
@@ -15270,6 +15383,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? openQueryRuntime
               : adapterOptions.installationGate.execute(adapterOptions.instanceId, openQueryRuntime)
           ).pipe(
+            Effect.onError(() => containerSession?.release ?? Effect.void),
             Effect.onError(() =>
               closedExistingNativeThreadId === nativeThreadId
                 ? Effect.gen(function* () {

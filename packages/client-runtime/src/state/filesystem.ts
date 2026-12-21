@@ -310,6 +310,20 @@ export function createFilesystemEnvironmentAtoms<R, E>(
       label: "environment-data:workspace:read-layout-commands",
       tag: WS_METHODS.workspaceLayoutCommands,
     }),
+    /** A project's `.t3/agents`, with whether each was approved as its files are now. */
+    containerAgents: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:container-agents:list",
+      tag: WS_METHODS.containerAgentsList,
+      staleTimeMs: 0,
+    }),
+    saveContainerAgentSecrets: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:container-agents:save-secrets",
+      tag: WS_METHODS.containerAgentsSaveSecrets,
+    }),
+    approveContainerAgent: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:container-agents:approve",
+      tag: WS_METHODS.containerAgentsApprove,
+    }),
     approveLayoutCommands: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:workspace:approve-layout-commands",
       tag: WS_METHODS.workspaceApproveLayoutCommands,

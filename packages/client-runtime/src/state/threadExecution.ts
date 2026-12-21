@@ -144,6 +144,8 @@ function providerStartingPhase(phase: string | undefined, provider: string) {
       return msg`Loading ${{ provider }} hooks`;
     case "skills":
       return msg`Loading ${{ provider }} rules and skills`;
+    case "container":
+      return msg`Preparing the agent's container`;
     case "resume":
       return msg`Resuming ${{ provider }} session`;
     case "connecting":

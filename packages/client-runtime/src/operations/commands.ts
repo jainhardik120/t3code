@@ -28,6 +28,7 @@ import {
   type RuntimeMode,
   type RuntimeRequestId,
   type ThreadGroup,
+  type ContainerAgentSelection,
   type ThreadId,
   type ThreadToolOverrides,
   type ThreadEnvMode,
@@ -195,6 +196,7 @@ interface StartThreadBootstrap {
     readonly createdAt: string;
     /** The group the new thread starts in. */
     readonly group?: ThreadGroup;
+    readonly containerAgent?: ContainerAgentSelection;
   };
   /**
    * Avoids a round trip to fetch thread metadata when preparing a worktree for a loaded thread.
@@ -925,6 +927,9 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       interactionMode: input.interactionMode,
       workspaceStrategy,
       ...(bootstrap?.group === undefined ? {} : { group: bootstrap.group }),
+      ...(bootstrap?.containerAgent === undefined
+        ? {}
+        : { containerAgent: bootstrap.containerAgent }),
       initialMessage: {
         messageId: input.message.messageId,
         text: input.message.text,

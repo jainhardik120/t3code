@@ -13,6 +13,7 @@ import {
   resolveMarkdownLinkPath,
   resolvePathLinkTarget,
   splitFilePathPosition,
+  containerOutputPath,
 } from "./fileLinks.ts";
 
 const RELATIVE_PATH_PREFIX_PATTERN = /^(~\/|\.{1,2}\/)/;
@@ -1086,7 +1087,7 @@ function resolveParsedFileLinkTarget(
   cwd: string | undefined,
   baseDir: string | undefined,
 ): string | null {
-  const pathWithPosition = formatFilePathPosition(target);
+  const pathWithPosition = containerOutputPath(formatFilePathPosition(target), cwd);
   if (!isRelativeFilePath(pathWithPosition)) {
     // Opening a network path makes Windows sign in to its host with the user's
     // NTLM credentials, so only the project's own share becomes a file link.

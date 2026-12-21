@@ -932,6 +932,11 @@ export class ProviderAdapterV2 extends Context.Service<
      */
     readonly checksVersionAtHandshake?: boolean;
     /**
+     * Set when the adapter runs a thread's agent inside the thread's container. A thread that has
+     * one is refused everywhere else, since its agent would otherwise run on the host.
+     */
+    readonly runsContainerAgents?: boolean;
+    /**
      * Completes once the provider instance behind this adapter is torn down (settings change,
      * disable, removal). Sessions it opened are dead from then on and must not be reused.
      */

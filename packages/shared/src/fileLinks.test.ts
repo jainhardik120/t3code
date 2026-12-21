@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  containerOutputPath,
   buildFileLinkParentSuffixByPath,
   fileLinkLabel,
   fileLinkLabelParts,
@@ -137,4 +138,15 @@ describe("resolvePathLinkTarget", () => {
       expect(resolvePathLinkTarget("~/notes.md:3", cwd)).toBe(expected);
     },
   );
+});
+
+describe("containerOutputPath", () => {
+  const workspace = "/home/jane/.t3/userdata/container-agents/9a1fe069f3b2/out";
+  it.each([
+    ["/out/report.md:3", workspace, `${workspace}/report.md:3`],
+    ["/etc/passwd", workspace, "/etc/passwd"],
+    ["/out/report.md", "/home/jane/project", "/out/report.md"],
+  ])("maps %s in %s", (path, cwd, expected) => {
+    expect(containerOutputPath(path, cwd)).toBe(expected);
+  });
 });

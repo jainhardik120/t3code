@@ -8,6 +8,9 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
 
+/** What a person approved: one of a project's layout commands, or one of its container agents. */
+export type ApprovalKind = WorktreeLayoutCommandKind | `container-agent:${string}`;
+
 /**
  * Which of a project's `worktreeLayout` commands a person approved, by the hash of the exact
  * text. This side only reads. Recording an approval is `LayoutCommandApprovalWrites`, which only
@@ -19,7 +22,7 @@ export class LayoutCommandApprovals extends Context.Service<
   {
     readonly isApproved: (input: {
       readonly projectId: ProjectId;
-      readonly kind: WorktreeLayoutCommandKind;
+      readonly kind: ApprovalKind;
       readonly command: string;
     }) => Effect.Effect<boolean, TaskFolderError>;
   }
