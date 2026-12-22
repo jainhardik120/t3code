@@ -97,6 +97,10 @@ Turn on the ports you want, or type a port or a `localhost` URL into the address
 sign-in callback such as `http://localhost:3000/api/auth/callback?code=…` opens on the host
 and finishes the sign-in. On mobile, use the **Ports** tab.
 
+In a thread, **Ports** opens as a tab in the right panel, beside Files and Browser. Add more
+from the panel's **+** menu to keep several forwarded pages open at once. A page keeps running
+while you switch tabs, and a tab reopens at the page it last showed.
+
 Forwarded ports load only inside T3 Code. Opening the address directly in a browser
 tab is refused. Pages that open sign-in pop-ups to other sites still work, but the
 page's own new tabs open in place.

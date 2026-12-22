@@ -19,6 +19,7 @@ import {
   type LinkedThreadSurface,
 } from "./linkedThreadSurface";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
+import { randomUUID } from "./lib/utils";
 import type { ChatFileAttachment } from "./types";
 
 const RIGHT_PANEL_KINDS = [
@@ -35,6 +36,7 @@ const RIGHT_PANEL_KINDS = [
   "thread",
   "linked-thread",
   "workflow-run",
+  "port",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -97,6 +99,8 @@ export type RightPanelSurface =
     }
   | { id: "pull-requests"; kind: "pull-requests" }
   | { id: "subagents"; kind: "subagents" }
+  /** A forwarded localhost page; `url` is its last localhost address, so a reopened tab resumes. */
+  | { id: `port:${string}`; kind: "port"; url: string | null }
   /**
    * An issue opened in the issues list's shared panel, or beside a thread. Like `pull-request`,
    * the reference lives in the id so several issues can stay open as peer tabs.
@@ -210,7 +214,14 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
+      | "port"
     >,
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
@@ -221,6 +232,9 @@ interface RightPanelStoreState {
   openDevice: (ref: ScopedThreadRef, target: DeviceTabTarget, automatic?: boolean) => void;
   renameDevice: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
   openBrowser: (ref: ScopedThreadRef, tabId: string | null) => void;
+  /** Opens a forwarded port page; a tab already showing `url` is reused. */
+  openPort: (ref: ScopedThreadRef, url: string | null) => void;
+  setPortUrl: (ref: ScopedThreadRef, surfaceId: string, url: string) => void;
   openFile: (
     ref: ScopedThreadRef,
     relativePath: string,
@@ -309,7 +323,14 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
+      | "port"
     >,
   ) => void;
   setThreadPanelOpen: (
@@ -348,6 +369,7 @@ const singletonSurface = (
     | "thread"
     | "linked-thread"
     | "workflow-run"
+    | "port"
   >,
 ): RightPanelSurface => {
   switch (kind) {
@@ -855,6 +877,17 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                         }),
                       ];
                     }
+                    if (surface.kind === "port") {
+                      if (typeof surface.id !== "string" || !surface.id.startsWith("port:"))
+                        return [];
+                      return [
+                        {
+                          id: surface.id,
+                          kind: "port",
+                          url: typeof surface.url === "string" ? surface.url : null,
+                        },
+                      ];
+                    }
                     if (surface.kind !== "terminal") return [surface];
                     if (
                       !("resourceId" in surface) ||
@@ -1189,6 +1222,37 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
               : current.surfaces;
             return upsertSurface({ ...current, surfaces: withoutPlaceholder }, surface);
           }),
+        ),
+      openPort: (ref, url) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const existing =
+              url === null
+                ? undefined
+                : current.surfaces.find((entry) => entry.kind === "port" && entry.url === url);
+            return upsertSurface(
+              current,
+              existing ?? { id: `port:${randomUUID()}`, kind: "port", url },
+            );
+          }),
+        ),
+      setPortUrl: (ref, surfaceId, url) =>
+        set((state) =>
+          automaticUpdate(state, scopedThreadKey(rightPanelHostRef(ref)), (current) =>
+            current.surfaces.some(
+              (surface) =>
+                surface.id === surfaceId && surface.kind === "port" && surface.url !== url,
+            )
+              ? {
+                  ...current,
+                  surfaces: current.surfaces.map((surface) =>
+                    surface.id === surfaceId && surface.kind === "port"
+                      ? { ...surface, url }
+                      : surface,
+                  ),
+                }
+              : current,
+          ),
         ),
       openPullRequest: (ref, target) =>
         set((state) =>

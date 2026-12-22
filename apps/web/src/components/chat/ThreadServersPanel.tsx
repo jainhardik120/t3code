@@ -13,7 +13,6 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { isLoopbackHost } from "@t3tools/shared/preview";
-import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, Var } from "gt-react";
 import { m } from "~/i18n/messages";
 import {
@@ -44,6 +43,7 @@ import {
   usePortForwards,
 } from "../../state/portForwards";
 import { previewEnvironment } from "../../state/preview";
+import { useRightPanelStore } from "../../rightPanelStore";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { openDiscoveredPort } from "../preview/openDiscoveredPort";
@@ -95,7 +95,6 @@ function ThreadServersList(props: ThreadServersPanelProps) {
     label: "thread server stop",
   });
   const [stoppingKey, setStoppingKey] = useState<string | null>(null);
-  const navigate = useNavigate();
   const [forwardingPort, setForwardingPort] = useState<number | null>(null);
   const [visibleCount, setVisibleCount] = useState(SERVER_PAGE_COUNT);
 
@@ -310,13 +309,9 @@ function ThreadServersList(props: ThreadServersPanelProps) {
                           part="icon"
                           aria-label={gt`Forward localhost:${{ port: server.port }} to any device`}
                           onClick={() =>
-                            void navigate({
-                              to: "/ports",
-                              search: {
-                                environmentId: props.environmentId,
-                                url: `http://localhost:${server.port}/`,
-                              },
-                            })
+                            useRightPanelStore
+                              .getState()
+                              .openPort(threadRef, `http://localhost:${server.port}/`)
                           }
                         />
                       }

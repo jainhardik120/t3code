@@ -29,6 +29,7 @@ import {
   PersistentThreadTerminalPanel,
   type PersistentThreadTerminalPanelProps,
 } from "../PersistentThreadTerminals";
+import { PortForwardPanel } from "../portForward/PortForwardingPage";
 import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
@@ -77,7 +78,32 @@ interface RightPanelFileProps {
   readonly onPendingChange: (relativePath: string, pending: boolean) => void;
 }
 
-export function RightPanelSurfaceContent(props: {
+type RightPanelSurfaceContentProps = Parameters<typeof ActiveSurfaceContent>[0] & {
+  /** Every tab of the panel, so forwarded port pages stay loaded while another tab shows. */
+  readonly surfaces: ReadonlyArray<RightPanelSurface>;
+};
+
+export function RightPanelSurfaceContent(props: RightPanelSurfaceContentProps) {
+  const { surfaces, ...active } = props;
+  return (
+    <>
+      <ActiveSurfaceContent {...active} />
+      {surfaces.map((surface) =>
+        surface.kind === "port" ? (
+          <PortForwardPanel
+            key={surface.id}
+            environmentId={props.environmentId}
+            threadRef={props.threadRef}
+            surface={surface}
+            hidden={props.surface?.id !== surface.id}
+          />
+        ) : null,
+      )}
+    </>
+  );
+}
+
+function ActiveSurfaceContent(props: {
   readonly surface: RightPanelSurface | null;
   readonly activeSurfaceId: string | null;
   readonly threadRef: ScopedThreadRef;
@@ -260,6 +286,9 @@ export function RightPanelSurfaceContent(props: {
           <ThreadPullRequestsPanel threadRef={threadRef} />
         </Suspense>
       );
+    case "port":
+      // Rendered by RightPanelSurfaceContent, which keeps every port tab mounted.
+      return null;
     case "subagents":
       return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
     case "thread":

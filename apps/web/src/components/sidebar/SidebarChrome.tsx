@@ -8,6 +8,8 @@ import {
 } from "lucide-react";
 
 import { useEnvironmentHostUsage } from "../../state/agentActivity";
+import { useThreadRouteRef } from "../../hooks/useThreadRouteTarget";
+import { useRightPanelStore } from "../../rightPanelStore";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
@@ -238,6 +240,7 @@ function SidebarUtilityItem({
 
 const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const navigate = useNavigate();
+  const threadRouteRef = useThreadRouteRef();
   const navigateToMainApp = useNavigateToMainApp();
   const gt = useGT();
   const { isMobile, setOpenMobile } = useSidebarMobile();
@@ -277,6 +280,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
 
   const handlePortsClick = () => {
     closeMobileSidebar();
+    if (threadRouteRef) {
+      useRightPanelStore.getState().openPort(threadRouteRef, null);
+      return;
+    }
     void navigate({ to: "/ports" });
   };
 

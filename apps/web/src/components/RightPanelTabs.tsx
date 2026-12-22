@@ -56,6 +56,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  EthernetPortIcon,
   FileDiff,
   Files,
   Globe2,
@@ -186,6 +187,8 @@ export interface RightPanelTabsProps {
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
+  /** Absent where forwarded ports are not offered. */
+  onAddPort?: (() => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -380,6 +383,8 @@ function RightPanelEmptyState(props: {
   onAddSubagents?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
+  /** Absent where forwarded ports are not offered. */
+  onAddPort?: (() => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -404,6 +409,18 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.browser),
       onClick: props.onAddBrowser,
     },
+    ...(props.onAddPort
+      ? [
+          {
+            label: msg("Ports"),
+            icon: EthernetPortIcon,
+            shortcut: "O",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddPort,
+          },
+        ]
+      : []),
     {
       label: msg("Terminal"),
       icon: TerminalSquare,
@@ -685,6 +702,8 @@ function surfaceTitle(
       return resolve(msg("Thread"));
     case "workflow-run":
       return surface.title;
+    case "port":
+      return portTabHost(surface.url) ?? resolve(msg("Ports"));
     case "linked-thread":
       return linkedThreadTitle(surface, resolve(msg`Thread on ${{ label: surface.label }}`));
     case "preview": {
@@ -697,6 +716,15 @@ function surfaceTitle(
         return resolve(msg("Browser"));
       }
     }
+  }
+}
+
+function portTabHost(url: string | null): string | null {
+  if (url === null) return null;
+  try {
+    return new URL(url).host || null;
+  } catch {
+    return null;
   }
 }
 
@@ -800,6 +828,8 @@ function SurfaceIcon({
       return <MessagesSquare className="size-3 shrink-0" />;
     case "workflow-run":
       return <WorkflowIcon className="size-3 shrink-0" />;
+    case "port":
+      return <EthernetPortIcon className="size-3 shrink-0" />;
     case "device":
       return surface.target?.platform === "ios" ? (
         <AppleIcon className="size-3 shrink-0" />
@@ -1367,6 +1397,18 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       disabledReason: messages(SURFACE_DISABLED_REASONS.browser),
       onClick: props.onAddBrowser,
     },
+    ...(props.onAddPort
+      ? [
+          {
+            label: msg("Ports"),
+            icon: EthernetPortIcon,
+            shortcut: "O",
+            available: true,
+            disabledReason: "",
+            onClick: props.onAddPort,
+          },
+        ]
+      : []),
     {
       label: msg("Terminal"),
       icon: TerminalSquare,
@@ -1961,6 +2003,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddDevice={props.onAddDevice}
             onAddSubagents={props.onAddSubagents}
             onAddSideChat={props.onAddSideChat}
+            onAddPort={props.onAddPort}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}
             diffAvailable={props.diffAvailable}

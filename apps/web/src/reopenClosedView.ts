@@ -171,6 +171,9 @@ export async function reopenClosedView(
       break;
     case "workflow-run":
       return false;
+    case "port":
+      panels.openPort(ref, surface.url);
+      break;
     default:
       panels.open(ref, surface.kind);
   }

@@ -1995,6 +1995,10 @@ function OpenCommandPaletteDialog(props: {
     title: gt`Open ports`,
     icon: <EthernetPortIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
+      if (activeThreadRefForSubagents) {
+        useRightPanelStore.getState().openPort(activeThreadRefForSubagents, null);
+        return;
+      }
       await navigate({ to: "/ports" });
     },
   });
