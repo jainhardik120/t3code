@@ -13,7 +13,8 @@ HEALTH_URL="${T3_HEALTH_URL:-http://127.0.0.1:3773/}"
 HEALTH_ATTEMPTS="${T3_HEALTH_ATTEMPTS:-150}"
 DATABASE="${T3_DATABASE:-$HOME/.t3/userdata/statev2.sqlite}"
 DATABASE_BACKUPS="$DEPLOY_ROOT/database-backups"
-KEEP_RELEASES="${T3_KEEP_RELEASES:-3}"
+# The live release and the one before it (the rollback target); each is ~1 GB.
+KEEP_RELEASES="${T3_KEEP_RELEASES:-2}"
 
 say() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 warn() { printf '\033[1;33mWARN: %s\033[0m\n' "$*" >&2; }
@@ -66,6 +67,24 @@ node_pty_binding_present() {
   [ -f "$modules/build/Release/pty.node" ] ||
     [ -f "$modules/build/Debug/pty.node" ] ||
     [ -f "$modules/prebuilds/$(uname -s | tr '[:upper:]' '[:lower:]')-$(node -p 'process.arch')/pty.node" ]
+}
+
+# Native packages that ship a prebuilt binary for every OS and CPU in one tarball: keep only this
+# machine's. onnxruntime-node (dictation) carries ~260 MB of Windows, macOS and Linux arm64 builds.
+prune_foreign_binaries() {
+  local dir="$1" platform arch napi os cpu
+  platform="$(node -p process.platform)"
+  arch="$(node -p process.arch)"
+  while IFS= read -r -d '' napi; do
+    for os in "$napi"/*/; do
+      os="${os%/}"
+      if [ "$(basename "$os")" != "$platform" ]; then rm -rf "$os"; continue; fi
+      for cpu in "$os"/*/; do
+        cpu="${cpu%/}"
+        [ "$(basename "$cpu")" = "$arch" ] || rm -rf "$cpu"
+      done
+    done
+  done < <(find "$dir/node_modules" -type d -path '*/onnxruntime-node/bin/napi-v*' -prune -print0)
 }
 
 release_is_complete() {

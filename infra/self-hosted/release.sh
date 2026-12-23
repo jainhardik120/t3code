@@ -119,6 +119,7 @@ rm -rf "$release_dir"
 mkdir -p "$RELEASES_DIR"
 # Mobile/desktop patches never match the server's prod deps; pnpm >=12 rejects that.
 pnpm --filter t3 deploy --prod --legacy --config.allow-unused-patches=true "$release_dir"
+prune_foreign_binaries "$release_dir"
 
 release_is_complete "$release_dir" ||
   die "packaged release is missing the web client or node-pty's native binding"
