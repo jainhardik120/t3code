@@ -11,9 +11,10 @@ const UNREAD_GAP_MS = 3 * HOUR_MS;
 const SAME_WINDOW_MS = HOUR_MS;
 /** Readings wobble by a point; a larger drop is a redeemed reset credit. */
 const REFILL_DROP_PERCENT = 5;
-const RATE_SAMPLE_PERCENT = 5;
-const RATE_MIN_SAMPLES = 8;
-const RATE_QUANTILE = 0.9;
+/** Long enough that whole-number readings time it well, short enough to follow a price change. */
+const STRETCH_PERCENT = 8;
+/** Readings are whole numbers, and can trail the usage. */
+const READING_ERROR_PERCENT = 1;
 
 export interface WeeklyLimitReading {
   readonly observedAtMs: number;
@@ -147,36 +148,80 @@ export function weekWindows(
   return weeks;
 }
 
-/**
- * API dollars per 1% of the limit. Other machines on the account raise the percentage without
- * raising the cost seen here, so only the costliest stretches show the real price of a point.
- */
-export function estimateUsdPerPercent(
+interface PriceStretch {
+  readonly fromMs: number;
+  readonly toMs: number;
+  readonly usdPerPercent: number;
+}
+
+/** What each run of points cost here, timed by the first reading of every new peak. */
+export function priceStretches(
   readings: readonly WeeklyLimitReading[],
   slots: readonly Slot[],
-): number | null {
-  const firstSlotMs = slots[0]?.startMs;
-  if (firstSlotMs === undefined) return null;
-  const rates: number[] = [];
-  for (const group of groupByWindow(readings)) {
-    let from = group[0]!;
-    if (from.observedAtMs < firstSlotMs) continue;
-    for (const to of group) {
-      const gained = to.usedPercent - from.usedPercent;
-      if (gained < RATE_SAMPLE_PERCENT) continue;
-      rates.push(costBetween(slots, from.observedAtMs, to.observedAtMs) / gained);
-      from = to;
+): readonly PriceStretch[] {
+  const firstSlotMs = slots.reduce((first, { startMs }) => Math.min(first, startMs), Infinity);
+  return groupByWindow(readings).flatMap((group) => {
+    const fromMs = group[0]!.observedAtMs;
+    const toMs = group.at(-1)!.observedAtMs;
+    const inGroup = slots.filter(({ startMs }) => startMs + SLOT_MS > fromMs && startMs < toMs);
+    const peaks: { atMs: number; percent: number; costUsd: number }[] = [];
+    for (const [index, value] of cumulativeUsedPercent(group).entries()) {
+      const percent = Math.round(value);
+      const atMs = group[index]!.observedAtMs;
+      if (atMs < firstSlotMs || percent <= (peaks.at(-1)?.percent ?? -1)) continue;
+      peaks.push({ atMs, percent, costUsd: costBetween(inGroup, fromMs, atMs) });
     }
-  }
-  if (rates.length < RATE_MIN_SAMPLES) return null;
-  const rate = rates.sort((a, b) => a - b)[Math.floor(rates.length * RATE_QUANTILE)]!;
-  return rate > 0 ? rate : null;
+    return peaks.flatMap((from) => {
+      const to = peaks.find(({ percent }) => percent - from.percent >= STRETCH_PERCENT);
+      const costUsd = to === undefined ? 0 : to.costUsd - from.costUsd;
+      return to === undefined || costUsd <= 0
+        ? []
+        : [
+            {
+              fromMs: from.atMs,
+              toMs: to.atMs,
+              usdPerPercent: costUsd / (to.percent - from.percent),
+            },
+          ];
+    });
+  });
+}
+
+/**
+ * API dollars per 1% of the limit, as known at `atMs`. Other machines raise the percentage without
+ * raising the cost seen here, so the costliest stretch is the closest to the real price, and still
+ * at or below it. Only a recent one counts, because the provider changes what a point is worth.
+ */
+export function usdPerPercentAt(stretches: readonly PriceStretch[], atMs: number): number | null {
+  const known = stretches.filter(({ toMs }) => toMs <= atMs);
+  if (known.length === 0) return null;
+  const latestMs = Math.max(...known.map(({ fromMs }) => fromMs));
+  // After a quiet week, the last known price is better than none.
+  const sinceMs = Math.min(atMs - WEEK_MS, latestMs);
+  return Math.max(
+    ...known.filter(({ fromMs }) => fromMs >= sinceMs).map(({ usdPerPercent }) => usdPerPercent),
+  );
+}
+
+/** The price that splits a week, or null when it puts more use here than the whole account had. */
+export function weekUsdPerPercent(
+  window: WeekWindow,
+  slots: readonly Slot[],
+  stretches: readonly PriceStretch[],
+  nowMs: number,
+): number | null {
+  const price = usdPerPercentAt(stretches, Math.min(window.endMs, nowMs));
+  if (price === null || window.usedPercent === null) return price;
+  const { costUsd } = summarizeSlots(slotsIn(slots, window));
+  return costUsd / price > window.usedPercent + READING_ERROR_PERCENT ? null : price;
 }
 
 /** Prices each week, newest first. */
 export function summarizeUsageWeeks(
   windows: readonly WeekWindow[],
   slots: readonly Slot[],
+  stretches: readonly PriceStretch[],
+  nowMs: number,
 ): UsageWeek[] {
   const weeks: UsageWeek[] = [];
   for (const window of windows.toReversed()) {
@@ -188,6 +233,7 @@ export function summarizeUsageWeeks(
       endsAt: isoFromMs(window.endMs),
       ...summarizeSlots(inWeek),
       usedPercent: window.usedPercent,
+      usdPerPercent: weekUsdPerPercent(window, slots, stretches, nowMs),
     });
   }
   return weeks;

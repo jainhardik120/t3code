@@ -3,8 +3,13 @@
 import type { UsageWeek, UsageWeekSlot } from "@t3tools/contracts";
 import { formatUsd } from "@t3tools/shared/usageFormat";
 
+/** The price that splits a week. Servers that price weeks alike send only the account's. */
+export const usageWeekPrice = (week: UsageWeek, accountUsdPerPercent: number | null) =>
+  week.usdPerPercent === undefined ? accountUsdPerPercent : week.usdPerPercent;
+
 /** Splits a week's limit, in whole percents, between this server and the account's other devices. */
-export function usageWeekSplit(week: UsageWeek, usdPerPercent: number | null) {
+export function usageWeekSplit(week: UsageWeek, accountUsdPerPercent: number | null) {
+  const usdPerPercent = usageWeekPrice(week, accountUsdPerPercent);
   if (usdPerPercent === null) return null;
   const used = week.usedPercent === null ? null : Math.round(week.usedPercent);
   const here = Math.min(Math.round(week.costUsd / usdPerPercent), used ?? Infinity);
@@ -13,9 +18,11 @@ export function usageWeekSplit(week: UsageWeek, usdPerPercent: number | null) {
 
 export function usageWeekSplitText(split: ReturnType<typeof usageWeekSplit>): string | null {
   if (split === null) return null;
-  return split.elsewhere === null
-    ? `≈${split.here}% here`
-    : `≈${split.here}% here · ≈${split.elsewhere}% elsewhere`;
+  const here = `Up to ≈${split.here}% here`;
+  if (split.elsewhere === null) return here;
+  return split.elsewhere === 0
+    ? `${here} · too little elsewhere to tell`
+    : `${here} · at least ≈${split.elsewhere}% elsewhere`;
 }
 
 interface UsageSpan {
@@ -97,9 +104,11 @@ const points = (value: number) => `≈${value.toFixed(1)}%`;
 /** "≈1.4% here · ≈0.8% elsewhere" for a day; null when the split is unknown. */
 export function usageDaySplitText(day: UsageWeekDay): string | null {
   if (day.herePercent === null) return null;
-  return day.elsewherePercent === null
-    ? `${points(day.herePercent)} here`
-    : `${points(day.herePercent)} here · ${points(day.elsewherePercent)} elsewhere`;
+  const here = `${points(day.herePercent)} here`;
+  if (day.elsewherePercent === null) return here;
+  return day.elsewherePercent < 0.05
+    ? `${here} · too little elsewhere to tell`
+    : `${here} · ${points(day.elsewherePercent)} elsewhere`;
 }
 
 /** The two rounded shares added up, so the total matches what is shown beside it. */
@@ -125,13 +134,9 @@ export function usageHourText(hour: UsageSpan, usdPerPercent: number | null): st
   const to = CLOCK_HOUR.format(new Date(hour.startMs + 3_600_000));
   const here = `${formatUsd(hour.costUsd)} here${hour.herePercent === null ? "" : ` (${points(hour.herePercent)})`}`;
   if (hour.elsewherePercent === null || usdPerPercent === null) return `${from} to ${to}: ${here}`;
-  const elsewhere =
-    hour.elsewherePercent < 0.05
-      ? "nothing"
-      : `≈${formatUsd(hour.elsewherePercent * usdPerPercent)}`;
-  return `${from} to ${to}: ${here} · ${elsewhere} elsewhere${
-    hour.elsewherePercent < 0.05 ? "" : ` (${points(hour.elsewherePercent)})`
-  }`;
+  return hour.elsewherePercent < 0.05
+    ? `${from} to ${to}: ${here} · too little elsewhere to tell`
+    : `${from} to ${to}: ${here} · ≈${formatUsd(hour.elsewherePercent * usdPerPercent)} elsewhere (${points(hour.elsewherePercent)})`;
 }
 
 /** Bar heights for a day's hours: points of the limit, or dollars when those are unknown. */
@@ -160,7 +165,7 @@ export function usageWeekNote(usdPerPercent: number | null): string {
   return `The weekly limit is shared by every device on the account, while the API cost covers only this server. ${
     usdPerPercent === null
       ? "An estimate of each side's share appears once enough limit readings are recorded."
-      : "The split is an estimate from the stretches where this server was the account's main user."
+      : "The split is an estimate. 1% of the limit is priced from this server's costliest stretch in the 7 days before each week's end, so use elsewhere during that stretch makes the share here look larger than it was."
   }`;
 }
 

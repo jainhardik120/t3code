@@ -10,6 +10,7 @@ import {
   type UsageWeekDay,
   usageWeekDays,
   usageWeekNote,
+  usageWeekPrice,
   usageWeekSplit,
   usageWeekSplitText,
 } from "@t3tools/client-runtime/state/usage-weeks";
@@ -164,11 +165,11 @@ function AccountWeeks({
           label="Weekly limit used"
           value={current.usedPercent === null ? "Unknown" : percent(current.usedPercent)}
         >
-          {usageWeekSplitText(split) ?? "By everything on this account"}
+          {usageWeekSplitText(split) ?? "Split between devices unknown"}
         </Figure>
         {usdPerPercent === null ? null : (
           <Figure label="A full week is worth" value={`≈${wholeUsd(usdPerPercent * 100)}`}>
-            1% of the limit ≈ {wholeUsd(usdPerPercent)} at API prices
+            1% of the limit ≈ {wholeUsd(usdPerPercent)} at API prices, from the last 7 days
           </Figure>
         )}
       </div>
@@ -269,7 +270,10 @@ function WeekRows({
         usage={week}
         peakCost={peakCost}
         limitText={week.usedPercent === null ? null : percent(week.usedPercent)}
-        splitText={usageWeekSplitText(split)}
+        splitText={
+          usageWeekSplitText(split) ?? (week.usedPercent === null ? null : "Split unknown")
+        }
+        isSplit={split !== null}
         here={here}
         elsewhere={elsewhere}
         // A week with a redeemed reset can pass 100%.
@@ -281,7 +285,7 @@ function WeekRows({
           environmentId={environmentId}
           instanceId={instanceId}
           week={week}
-          usdPerPercent={usdPerPercent}
+          usdPerPercent={usageWeekPrice(week, usdPerPercent)}
           color={color}
         />
       ) : null}
@@ -340,6 +344,7 @@ function DayRows({
           peakCost={peakCost}
           limitText={usageDayLimitText(day)}
           splitText={usageDaySplitText(day)}
+          isSplit={herePercent !== null}
           here={herePercent ?? 0}
           elsewhere={elsewherePercent ?? 0}
           limitMax={limitMax}
@@ -449,6 +454,7 @@ function UsageRow({
   peakCost,
   limitText,
   splitText,
+  isSplit,
   here,
   elsewhere,
   limitMax,
@@ -463,6 +469,8 @@ function UsageRow({
   readonly peakCost: number;
   readonly limitText: string | null;
   readonly splitText: string | null;
+  /** Without a split, the bar is neutral instead of this server's color. */
+  readonly isSplit: boolean;
   readonly here: number;
   readonly elsewhere: number;
   readonly limitMax: number;
@@ -541,7 +549,13 @@ function UsageRow({
             )}
           </span>
           <span aria-hidden className="flex h-2 gap-0.5 overflow-hidden rounded-full bg-muted">
-            <span style={{ width: width(here, limitMax), backgroundColor: color }} />
+            <span
+              className={isSplit ? undefined : "bg-foreground/25"}
+              style={{
+                width: width(here, limitMax),
+                backgroundColor: isSplit ? color : undefined,
+              }}
+            />
             <span
               className="rounded-e-full bg-muted-foreground/50"
               style={{ width: width(elsewhere, limitMax) }}

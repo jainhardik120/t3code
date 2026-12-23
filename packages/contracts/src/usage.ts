@@ -321,13 +321,15 @@ export const UsageWeek = Schema.Struct({
   models: Schema.Array(Schema.Struct({ model: TrimmedNonEmptyString, costUsd: Schema.Number })),
   /** Null when the limit was never read that week; above 100 when a reset refilled it midway. */
   usedPercent: Schema.NullOr(Schema.Number),
+  /** What 1% cost that week; null when it can't split the week. Older servers omit it. */
+  usdPerPercent: Schema.optional(Schema.NullOr(Schema.Number)),
 });
 export type UsageWeek = typeof UsageWeek.Type;
 
 export const UsageWeeksAccount = Schema.Struct({
   instanceId: ProviderInstanceId,
   provider: UsageProviderKind,
-  /** Estimated API cost of 1% of the weekly limit; null until enough readings exist. */
+  /** Latest estimated API cost of 1% of the weekly limit; null until enough readings exist. */
   usdPerPercent: Schema.NullOr(Schema.Number),
   /** Newest first; the first one is in progress. */
   weeks: Schema.Array(UsageWeek),

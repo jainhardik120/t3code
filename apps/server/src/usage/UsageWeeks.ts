@@ -23,13 +23,15 @@ import * as ServerConfig from "../config.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as UsageService from "./UsageService.ts";
 import {
-  estimateUsdPerPercent,
   isSameWeeklyWindow,
+  priceStretches,
   SLOT_MS,
   splitUsageWeek,
   summarizeUsageWeeks,
   usageSlots,
+  usdPerPercentAt,
   WEEK_MS,
+  weekUsdPerPercent,
   weekWindows,
 } from "./usageWeekMath.ts";
 
@@ -189,7 +191,7 @@ const make = Effect.gen(function* () {
       provider,
       windows,
       slots,
-      usdPerPercent: estimateUsdPerPercent(account.readings, slots),
+      stretches: priceStretches(account.readings, slots),
     };
   });
 
@@ -203,8 +205,8 @@ const make = Effect.gen(function* () {
               {
                 instanceId: account.instanceId,
                 provider: usage.provider,
-                usdPerPercent: usage.usdPerPercent,
-                weeks: summarizeUsageWeeks(usage.windows, usage.slots),
+                usdPerPercent: usdPerPercentAt(usage.stretches, nowMs),
+                weeks: summarizeUsageWeeks(usage.windows, usage.slots, usage.stretches, nowMs),
               },
             ],
       ),
@@ -222,7 +224,12 @@ const make = Effect.gen(function* () {
       slots:
         usage === null || window === undefined
           ? []
-          : splitUsageWeek(window, usage.slots, usage.usdPerPercent, nowMs),
+          : splitUsageWeek(
+              window,
+              usage.slots,
+              weekUsdPerPercent(window, usage.slots, usage.stretches, nowMs),
+              nowMs,
+            ),
     };
   });
 
