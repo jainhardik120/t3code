@@ -1643,6 +1643,13 @@ function ThreadRouteContent(
               inspectorMode={inspectorMode}
               onOpenFilesInspector={handleOpenFilesInspector}
               onReturnToThread={props.onReturnToThread}
+              threadId={selectedThread.id}
+              onOpenProcesses={() =>
+                void navigation.navigate("ThreadProcesses", {
+                  environmentId: String(selectedThread.environmentId),
+                  threadId: String(selectedThread.id),
+                })
+              }
             />
           )
         }

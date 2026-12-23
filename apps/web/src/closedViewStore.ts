@@ -86,6 +86,10 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
             typeof surface.target.name === "string" &&
             (surface.target.platform === "ios" || surface.target.platform === "android")))
       );
+    case "port":
+      return (
+        surface.id.startsWith("port:") && (surface.url === null || typeof surface.url === "string")
+      );
     case "thread":
       return typeof surface.threadId === "string" && surface.id === `thread:${surface.threadId}`;
     case "linked-thread":

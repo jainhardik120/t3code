@@ -10,6 +10,9 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   transport retries. Endpoint resolution and opening an RPC session are single attempts. Transient
   failures use jittered, capped exponential backoff that resets only after a connection stays up;
   offline and auth failures wait for an explicit wakeup.
+- A better route connects beside the live session, which ends only once the new one is ready. That
+  is what makes it safe to reconnect over the last working route first, whatever the saved order:
+  otherwise a LAN address the device has left delays every reconnect.
 - Foregrounding, network changes, explicit retries, offline reports, and a request the socket
   leaves unanswered probe the established session rather than blindly reconnecting (OS offline
   reports are often wrong, especially for loopback). Only a failed probe replaces the socket, with
@@ -21,6 +24,12 @@ consume the runtime. Keeping retry and session ownership here prevents competing
 - Android stops JS timers while the app is in the background (iOS runs them only during its short
   background grace). Pings, debounces, and periodic checks go quiet there, so anything that must
   reach a host as the app backgrounds is sent from the AppState event, not behind a timer.
+- With background sync on, an Android foreground service
+  ([`t3-background-sync`](../../apps/mobile/modules/t3-background-sync)) keeps the process and its
+  sockets alive off screen. Timers stay stopped except in short headless tasks, because a running
+  task wakes the app on every display frame. Messages arrive without timers, so only pings,
+  retries, and debounced saves wait. React subscribes through a registry that holds its updates
+  until the app returns; off-screen commits would queue up unmounted.
 - The [registry](../../packages/client-runtime/src/connection/registry.ts) scopes connections by
   environment. An involuntary disconnect keeps the registration and cached projections; explicit
   removal closes the scope and clears credentials, caches, and drafts. Cloud-account changes apply
@@ -66,6 +75,8 @@ active connections stay manageable without extending the credential's lifetime.
   `alwaysOn: false` machine that is connecting or retrying, as long as another machine is
   connected or can connect. Treat an absent value as always on. Blocked connections (sign-in,
   version), a device that is offline itself, and environments the user opened stay as they are.
+- Automatic update downloads do the opposite with an absent value: they run only on `true`,
+  because a wrong guess spends a traveler's data.
 
 ## Subscriptions, caching, and mutations
 
@@ -84,5 +95,8 @@ active connections stay manageable without extending the credential's lifetime.
   the next open, and a reader saves it without a sequence check when it leaves, so a page the
   store refused could be written over a newer copy. The store replaces only an absent or older
   copy, checked at the write, because another tab can save in between.
+- Attachment bytes travel on their own HTTP request, so a running upload must outlive a lost socket:
+  on a link that drops often, an upload that starts over each time never finishes. Only its start
+  needs the connection.
 - Durable subscriptions follow replacement sessions automatically. Reconnection never auto-replays
   mutations—retry and idempotency belong to each operation.

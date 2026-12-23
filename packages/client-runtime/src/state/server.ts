@@ -8,6 +8,8 @@ import {
 } from "../errors/translatable.ts";
 import {
   type DesktopUpdateChannel,
+  type ChatGptSendEvent,
+  type ChatGptSendInput,
   type EnvironmentId,
   type ProjectId,
   SERVER_SETTINGS_DEFAULTS_DIGEST,
@@ -53,6 +55,7 @@ import {
   createEnvironmentRpcSubscriptionAtomFamily,
   createEnvironmentSubscriptionAtomFamily,
   createRuntimeCommand,
+  runStreamInEnvironment,
 } from "./runtime.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -1235,6 +1238,13 @@ export function createServerEnvironmentAtoms<R, E>(
       ]);
     }).pipe(Atom.withLabel(`environment-data:server:usage-scan-settings:${environmentId}`)),
   );
+  const usageWeeks = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:server:usage-weeks",
+    tag: WS_METHODS.serverGetUsageWeeks,
+    staleTimeMs: USAGE_STALE_TIME_MS,
+    idleTtlMs: USAGE_IDLE_TTL_MS,
+    refreshTrigger: ({ environmentId }) => usageScanSettingsAtom(environmentId),
+  });
   // Settings snapshots rebuild the filter object; only a changed filter should touch the Usage tab.
   const usageModelFilterAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => get(settingsValueAtom(environmentId))?.usageModelFilter).pipe(
@@ -1809,6 +1819,11 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.subscribeResourceTelemetry,
       idleTtlMs: 0,
     }),
+    agentActivity: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:agent-activity",
+      tag: WS_METHODS.subscribeAgentActivity,
+      idleTtlMs: 0,
+    }),
     resourceTelemetryHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry-history",
       tag: WS_METHODS.serverGetResourceTelemetryHistory,
@@ -1839,6 +1854,76 @@ export function createServerEnvironmentAtoms<R, E>(
       // Reopening Add provider reuses recent results. Submitting the same search asks the
       // server again, which reuses a Registry index fetched in the last five minutes.
       staleTimeMs: 5 * 60_000,
+    }),
+    // One transcript rather than the whole window, so this can refresh often
+    // enough to feel live while a turn is running.
+    threadUsageCost: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:thread-usage-cost",
+      tag: WS_METHODS.serverGetThreadUsageCost,
+      staleTimeMs: 15_000,
+    }),
+    // Read when its popover opens; a finished turn's records no longer change.
+    turnUsage: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:turn-usage",
+      tag: WS_METHODS.serverGetTurnUsage,
+      staleTimeMs: 60_000,
+    }),
+    usageWeeks,
+    usageWeekSlots: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:usage-week-slots",
+      tag: WS_METHODS.serverGetUsageWeekSlots,
+      staleTimeMs: USAGE_STALE_TIME_MS,
+      idleTtlMs: USAGE_IDLE_TTL_MS,
+      // An open week follows the list it was opened from.
+      refreshTrigger: ({ environmentId }) =>
+        Atom.make((get) =>
+          Option.getOrNull(AsyncResult.value(get(usageWeeks({ environmentId, input: {} })))),
+        ),
+    }),
+    // ChatGPT connector (installed separately on the host). The overview refreshes
+    // often enough to reflect an in-progress background sync.
+    chatgptOverview: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:chatgpt-overview",
+      tag: WS_METHODS.chatgptGetOverview,
+      staleTimeMs: 5_000,
+    }),
+    chatgptConversations: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:chatgpt-conversations",
+      tag: WS_METHODS.chatgptListConversations,
+      staleTimeMs: 30_000,
+    }),
+    chatgptConversation: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:chatgpt-conversation",
+      tag: WS_METHODS.chatgptGetConversation,
+      staleTimeMs: 60_000,
+    }),
+    chatgptSearch: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:chatgpt-search",
+      tag: WS_METHODS.chatgptSearch,
+      staleTimeMs: 10_000,
+    }),
+    // Streaming send: runs the send stream once per invocation and forwards each
+    // event to a caller-supplied `onEvent` (client-side only) so the composer can
+    // render the reply as it generates. One-shot (no auto-resubscribe) — safe for a
+    // non-idempotent action. `run` resolves with the final (done) event.
+    chatgptSend: createRuntimeCommand(runtime, {
+      label: "environment-data:server:chatgpt-send",
+      execute: (input: {
+        readonly environmentId: EnvironmentId;
+        readonly input: ChatGptSendInput;
+        readonly onEvent: (event: ChatGptSendEvent) => void;
+      }) =>
+        // Drained here rather than held as an atom: `onEvent` already carries
+        // each event to the composer as it arrives, so the command only needs
+        // to resolve with the last one.
+        Stream.runLast(
+          runStreamInEnvironment(
+            input.environmentId,
+            runStream(WS_METHODS.chatgptSend, input.input).pipe(
+              Stream.tap((event) => Effect.sync(() => input.onEvent(event))),
+            ),
+          ),
+        ),
     }),
     configProjection,
     welcome,
@@ -2226,6 +2311,14 @@ export function createServerEnvironmentAtoms<R, E>(
     checkOtlpEndpoint: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:check-otlp-endpoint",
       tag: WS_METHODS.serverCheckOtlpEndpoint,
+    }),
+    setTelemetryTier: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:set-telemetry-tier",
+      tag: WS_METHODS.serverSetTelemetryTier,
+    }),
+    reportClientError: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:report-client-error",
+      tag: WS_METHODS.serverReportClientError,
     }),
     checkSecretSource: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:check-secret-source",

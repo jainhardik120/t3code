@@ -22,7 +22,7 @@ import { type AppSymbolName, SymbolView } from "../../components/ui/AppSymbol";
 import { MaskedView } from "@expo/ui/community/masked-view";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
-import { useIsFocused } from "@react-navigation/native";
+import { useIsFocused, useNavigation } from "@react-navigation/native";
 import {
   useEffect,
   useId,
@@ -45,6 +45,7 @@ import {
 } from "react-native";
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import {
+  type AssetImageDimensions,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type EnvironmentId,
   type RunId,
@@ -106,10 +107,10 @@ import {
   resolveWorkEntryToolPresentation,
   toolGroupAction,
   type ToolGroupSummaryKind,
+  workEntryViewedImageDimensions,
   workEntryViewedImagePath,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
-import type { MarkdownImageRenderer } from "../../native/SelectableMarkdownText";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
 import { ThreadMarkdownImage } from "./ThreadMarkdownImage";
@@ -488,6 +489,13 @@ export function collapsedWorkLogHeight(
   );
 }
 
+export type ViewedImageRenderer = (
+  path: string,
+  storedSize: AssetImageDimensions | undefined,
+  /** Defaults to the feed's content width, which an expanded row spans. */
+  availableWidth?: number,
+) => ReactNode;
+
 export type RenderReasoning = (
   text: string,
   options?: { readonly sourceId?: MessageId; readonly copyThought?: boolean },
@@ -510,7 +518,7 @@ interface ThreadWorkLogProps {
   readonly onCopyRow: (request: WorkRowCopyRequest) => void;
   /** `groupId` is the group a lone call stands in for; it opens and closes with the row. */
   readonly onToggleRow: (rowId: string, anchorKey: string, groupId?: string) => void;
-  readonly renderImage: MarkdownImageRenderer;
+  readonly renderImage: ViewedImageRenderer;
   readonly renderReasoning: RenderReasoning;
   readonly onPressPreview: (source: FilePreviewSource) => void;
 }
@@ -1043,6 +1051,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   },
 ) {
   const { row, expanded } = props;
+  const navigation = useNavigation();
   const gt = useGT();
   const messages = useMessages();
   const serverIcon = useMcpServerIcon(row.workEntry.toolSource?.key);
@@ -1226,8 +1235,15 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       : null;
   // Signed in or turned off, the notice is an ordinary row again.
   const opensMcpSignIn = mcpSignInTarget !== null && !mcpSignedIn && !mcpTurnedOff;
+  // Commands open their own page with steps, cost, and full output instead of expanding.
+  const opensCommandDetails =
+    row.projectedItem.item.type === "command_execution" && !row.groupStandIn;
   // A sign-in notice opens its sheet instead; a nested button would be out of VoiceOver's reach.
-  const canExpand = row.canExpand && notifiedSubagentThreadId === undefined && !opensMcpSignIn;
+  const canExpand =
+    row.canExpand &&
+    notifiedSubagentThreadId === undefined &&
+    !opensMcpSignIn &&
+    !opensCommandDetails;
   const fetchedItem = fetchedDetail.data?.item ?? null;
   const fetchedReasoning = fetchedItem?.type === "reasoning" ? fetchedItem : null;
   const reasoningText = reasoning
@@ -1358,7 +1374,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           ) : null
         }
         accessibilityRole={
-          notifiedSubagentThreadId !== undefined
+          notifiedSubagentThreadId !== undefined || opensCommandDetails
             ? "link"
             : canExpand || opensMcpSignIn
               ? "button"
@@ -1376,13 +1392,15 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         accessibilityHint={
           notifiedSubagentThreadId !== undefined
             ? gt`Opens this agent's thread. Long press to copy.`
-            : opensMcpSignIn
-              ? gt`Opens the sign-in. Long press to copy.`
-              : canExpand
-                ? expanded
-                  ? gt`Double tap to hide full details. Long press to copy.`
-                  : gt`Double tap to show full details. Long press to copy.`
-                : gt`Long press to copy.`
+            : opensCommandDetails
+              ? gt`Opens the command's details and output. Long press to copy.`
+              : opensMcpSignIn
+                ? gt`Opens the sign-in. Long press to copy.`
+                : canExpand
+                  ? expanded
+                    ? gt`Double tap to hide full details. Long press to copy.`
+                    : gt`Double tap to show full details. Long press to copy.`
+                  : gt`Long press to copy.`
         }
         accessibilityState={canExpand ? { expanded } : undefined}
         onPress={() => {
@@ -1390,6 +1408,14 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             openLinkedThread({
               environmentId: String(props.environmentId),
               threadId: String(notifiedSubagentThreadId),
+            });
+            return;
+          }
+          if (opensCommandDetails) {
+            navigation.navigate("ThreadCommandDetails", {
+              environmentId: String(props.environmentId),
+              threadId: String(row.projectedItem.sourceThreadId),
+              itemId: String(row.projectedItem.sourceItemId),
             });
             return;
           }
@@ -1561,7 +1587,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           ) : null}
           {viewedImagePath ? (
             <View className="pb-1.5">
-              {props.renderImage({ href: viewedImagePath, alt: null, title: null })}
+              {props.renderImage(viewedImagePath, workEntryViewedImageDimensions(row.workEntry))}
             </View>
           ) : null}
           <FilePreviewGallery

@@ -3,6 +3,8 @@ import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
+import { useThreadAgentActivitySummary } from "../../state/agentActivity";
+import { SidebarThreadActivity } from "./SidebarThreadActivity";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
@@ -132,6 +134,7 @@ import {
   ThreadPullRequestBadgeControl,
   ThreadPullRequestsMiniList,
   ThreadWorktreeIndicator,
+  idleTerminalLabel,
   prStatusIndicator,
   terminalStatusFromRunningIds,
   type TerminalStatusIndicator,
@@ -151,7 +154,10 @@ import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
-import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
+import {
+  useThreadIdleTerminalIds,
+  useThreadRunningTerminalIds,
+} from "../../state/terminalSessions";
 import { InlineButton } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
@@ -336,6 +342,7 @@ function SidebarThreadTooltip({
   branchMismatch,
   terminalStatus,
   terminalProcessCount,
+  idleTerminalCount,
 }: {
   thread: SidebarThreadSummary;
   project: ProjectFaviconProject | null;
@@ -354,6 +361,7 @@ function SidebarThreadTooltip({
   } | null;
   terminalStatus: TerminalStatusIndicator | null;
   terminalProcessCount: number;
+  idleTerminalCount: number;
 }) {
   const driverKind = providerEntry?.driverKind ?? null;
   const worktreePath = thread.worktreePath?.trim();
@@ -368,7 +376,8 @@ function SidebarThreadTooltip({
       <ThreadHoverCard
         title={thread.title}
         footer={
-          supportsMultiplePullRequests && thread.pullRequests.length > 0 ? (
+          supportsMultiplePullRequests &&
+          thread.pullRequests.some((link) => link.source !== "stack-dismissed") ? (
             <div className="border-t border-border/60 pt-2 pl-0.5 text-xs text-muted-foreground">
               <ThreadPullRequestsMiniList
                 environmentId={thread.environmentId}
@@ -463,14 +472,19 @@ function SidebarThreadTooltip({
             </div>
           </div>
         ) : null}
-        {terminalStatus ? (
+        {terminalStatus || idleTerminalCount > 0 ? (
           <div className="flex min-w-0 items-center gap-2">
             <TerminalIcon
               aria-hidden
-              className={cn("size-3 shrink-0", terminalStatus.colorClass)}
+              className={cn(
+                "size-3 shrink-0",
+                terminalStatus?.colorClass ?? "stroke-muted-foreground",
+              )}
             />
             <div className="min-w-0 truncate text-foreground/75">
-              {terminalProcessLabel(terminalProcessCount, m)}
+              {terminalStatus
+                ? terminalProcessLabel(terminalProcessCount, m)
+                : idleTerminalLabel(idleTerminalCount)}
             </div>
           </div>
         ) : null}
@@ -1044,6 +1058,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     variantAction,
   } = props;
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+  const activitySummary = useThreadAgentActivitySummary(thread.environmentId, thread.id);
   const threadKey = scopedThreadKey(threadRef);
   const canOperateThread = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
   const canTriageThread = !useEnvironmentScopeDenied(
@@ -1075,6 +1090,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const isSelected = useThreadSelectionStore((state) => state.selectedThreadKeys.has(threadKey));
   const openPrLink = useOpenPrLink();
   const runningTerminalIds = useThreadRunningTerminalIds({
+    environmentId: thread.environmentId,
+    threadId: thread.id,
+  });
+  const idleTerminalIds = useThreadIdleTerminalIds({
     environmentId: thread.environmentId,
     threadId: thread.id,
   });
@@ -1173,6 +1192,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       branchMismatch={branchMismatch}
       terminalStatus={terminalStatus}
       terminalProcessCount={terminalProcessCount}
+      idleTerminalCount={idleTerminalIds.length}
     />
   );
 
@@ -1485,9 +1505,18 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     <ThreadTerminalStatusButton
       threadRef={threadRef}
       terminalIds={runningTerminalIds}
+      idleTerminalIds={idleTerminalIds}
       onThreadActivate={onThreadActivate}
     />
   );
+
+  const activityBadge = activitySummary ? (
+    <SidebarThreadActivity
+      environmentId={thread.environmentId}
+      threadId={thread.id}
+      summary={activitySummary}
+    />
+  ) : null;
   const draftIndicator = hasUnsentDraft ? (
     <SharedTooltipTrigger
       render={
@@ -1598,7 +1627,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         />
       }
       side="top"
-      label={checkoutThread.branch}
+      label={<bdi dir="ltr">{checkoutThread.branch}</bdi>}
     >
       <GitBranchIcon aria-hidden className="size-3 shrink-0 text-icon-muted" />
     </SharedTooltipTrigger>
@@ -1694,7 +1723,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           </span>
         );
       case "terminals":
-        return runningTerminalIds.length > 0 ? terminalStatusIcon : null;
+        return runningTerminalIds.length > 0 ||
+          idleTerminalIds.length > 0 ||
+          activityBadge !== null ? (
+          <>
+            {terminalStatusIcon}
+            {activityBadge}
+          </>
+        ) : null;
       case "subagents":
         return subagentsBadge;
       case "pullRequest":
@@ -1933,7 +1969,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             )}
           >
             {props.lastInGroup ? null : (
-              <span className="absolute inset-y-0 start-0 w-px bg-current" />
+              <span className="absolute inset-y-0 start-0 border-s border-current" />
             )}
             {/* Meets the middle of the title line at any interface font size. */}
             <span className="absolute start-0 top-0 h-[calc(--spacing(4.5)+1px)] w-full rounded-es border-s border-b border-current" />
@@ -1997,7 +2033,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 ) : null}
               </span>
             )}
-            {outline ? projectFavicon : null}
+            {outline && shows("projectIcon") ? projectFavicon : null}
             {draftIndicator}
             {title}
             {outline ? (
@@ -2022,8 +2058,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             ) : (
               <span
                 className={cn(
-                  "relative ml-auto flex h-6 shrink-0 items-center justify-end",
-                  !outline && "min-w-8",
+                  "relative flex h-6 shrink-0 items-center justify-end",
+                  outline ? "-ml-2.5 *:not-empty:ml-2.5" : "ml-auto min-w-8",
                   props.sweepAction !== null && "hidden",
                   jumpHintLabel && JUMP_HINT_SLOT_CLASS_NAME,
                 )}
@@ -2373,12 +2409,13 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   scrollIntoView: boolean;
   isRouteActive: boolean;
   resultId: string;
+  resultIndex: number;
   searchMatch: EnvironmentThreadSearchMatch | null;
   searchQuery: string;
   /** The query `searchMatch` was found for, which lags `searchQuery` while a search runs. */
   searchMatchQuery?: string;
-  onHighlight: () => void;
-  onSelect: () => void;
+  onHighlight: (resultIndex: number) => void;
+  onSelect: (thread: SidebarThreadSummary) => void;
   onContextMenu: (
     threadRef: ScopedThreadRef,
     position: { x: number; y: number },
@@ -2450,6 +2487,10 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
     environmentId: thread.environmentId,
     threadId: thread.id,
   });
+  const idleTerminalIds = useThreadIdleTerminalIds({
+    environmentId: thread.environmentId,
+    threadId: thread.id,
+  });
   const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds, messages);
   const [isFileDragOver, setIsFileDragOver] = useState(false);
   const onFileDropThreads = props.onFileDropThreads;
@@ -2484,6 +2525,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
             branchMismatch={branchMismatch}
             terminalStatus={terminalStatus}
             terminalProcessCount={runningTerminalIds.length}
+            idleTerminalCount={idleTerminalIds.length}
           />
         }
         render={
@@ -2498,7 +2540,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
             aria-describedby={`${props.resultId}-pr`}
             aria-label={accessibility.label}
             {...dragListeners}
-            onMouseMove={props.onHighlight}
+            onMouseMove={() => props.onHighlight(props.resultIndex)}
             // Focus stays in the search box, as for Enter. A focused result would lose focus as
             // the results close, and its recovery scrolls the list away from the opened thread.
             // dnd-kit ignores a prevented press, so the drag listener runs first.
@@ -2506,7 +2548,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
               dragListeners?.onPointerDown?.(event);
               event.preventDefault();
             }}
-            onClick={props.onSelect}
+            onClick={() => props.onSelect(props.thread)}
             onContextMenu={(event) => {
               event.preventDefault();
               props.onContextMenu(

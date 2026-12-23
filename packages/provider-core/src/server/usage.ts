@@ -17,6 +17,8 @@ export interface UsageRecord {
   readonly model: string;
   readonly rateModel?: string;
   readonly sessionId: string;
+  /** Working directory the session ran in, used as its project identity. Empty or absent when undeclared. */
+  readonly projectPath?: string;
   readonly totals: UsageTokenTotals;
   /** The part of `totals.cacheCreationTokens` written with a 1-hour TTL. */
   readonly cacheCreation1hTokens?: number;

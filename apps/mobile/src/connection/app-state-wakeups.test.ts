@@ -10,4 +10,8 @@ describe("mobileApplicationActiveWakeup", () => {
   ] as const)("%s", (_case, backgroundedAtMs, activeAtMs, expected) => {
     expect(mobileApplicationActiveWakeup(backgroundedAtMs, activeAtMs)).toBe(expected);
   });
+
+  it("treats a long absence as short when background sync kept the app connected", () => {
+    expect(mobileApplicationActiveWakeup(0, 60_000, true)).toBe("application-active-probe");
+  });
 });

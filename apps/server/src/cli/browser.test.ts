@@ -114,7 +114,7 @@ const runSetupAsRoot = (input: {
     return {
       output: (yield* TestConsole.logLines).join("\n"),
       profile: files.get(PreviewBrowserHost.APPARMOR_PROFILE_PATH),
-      loads: commands.filter((command) => command.startsWith("apparmor_parser")),
+      loads: commands.filter((command) => command.startsWith("/usr/sbin/apparmor_parser")),
       aptCacheCalls: commands.filter((command) => command.startsWith("apt-cache ")),
       audioPackages: commands
         .find((command) => command.startsWith("apt-get install "))
@@ -139,7 +139,7 @@ const runSetupAsRoot = (input: {
   );
 };
 
-const LOAD = `apparmor_parser -r ${PreviewBrowserHost.APPARMOR_PROFILE_PATH}`;
+const LOAD = `/usr/sbin/apparmor_parser -r ${PreviewBrowserHost.APPARMOR_PROFILE_PATH}`;
 
 it.effect.each([
   {

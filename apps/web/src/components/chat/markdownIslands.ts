@@ -56,7 +56,8 @@ function innerHtml(node: Element, options: MarkdownIslandOptions): string {
   const cached = innerHtmlCache.get(node);
   if (cached?.variant === options.variant) return cached.html;
   let html = "";
-  for (const child of node.children) {
+  // `staticElement` may replace the children too, as inline code showing `~` does.
+  for (const child of options.staticElement(node).children) {
     html += serialize(transformStatic(child, options.staticElement));
   }
   innerHtmlCache.set(node, { variant: options.variant, html });

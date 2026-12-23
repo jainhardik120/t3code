@@ -57,6 +57,15 @@ import {
   ServerAuthSessionMethod,
 } from "./auth.ts";
 import {
+  EnvironmentConnectHealthEndpoint,
+  EnvironmentConnectMintCredentialEndpoint,
+  EnvironmentHttpCloudErrors,
+  EnvironmentHttpForbiddenError,
+  EnvironmentHttpInternalServerError,
+  EnvironmentHttpUnauthorizedError,
+  EnvironmentScopeRequiredError,
+} from "./environmentConnectHttp.ts";
+import {
   ExecutionEnvironmentDescriptor,
   ORCHESTRATION_PROTOCOL_HEADER,
   ORCHESTRATION_PROTOCOL_VERSION_TEXT,
@@ -95,6 +104,7 @@ import {
 import { PeerLinkClientPairingCredential, PeerLinkClientPairingRequest } from "./peerLink.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
+  OrchestrationV2ForceStopThreadResult,
   OrchestrationV2ShellHttpSnapshot,
   OrchestrationV2ShellResumable,
   OrchestrationV2ThreadBoundedSnapshot,
@@ -102,6 +112,8 @@ import {
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadTranscript,
 } from "./orchestrationV2.ts";
+import { AgentActivitySnapshot } from "./agentActivity.ts";
+import { ServerSignalProcessInput, ServerSignalProcessResult } from "./server.ts";
 import { Project, ProjectMutation, ProjectSnapshot } from "./project.ts";
 import {
   PullRequestDiffInput,
@@ -110,12 +122,8 @@ import {
   PullRequestUnavailableError,
 } from "./pullRequest.ts";
 import {
-  RelayCloudEnvironmentHealthRequest,
-  RelayCloudMintCredentialRequest,
   RelayEnvironmentConfigRequest,
-  RelayEnvironmentHealthResponse,
   RelayEnvironmentLinkProof,
-  RelayEnvironmentMintResponse,
   RelayLinkProofRequest,
 } from "./relay.ts";
 
@@ -233,25 +241,6 @@ export class EnvironmentAuthInvalidError extends Schema.TaggedError<EnvironmentA
   }
 }
 
-export class EnvironmentScopeRequiredError extends Schema.TaggedError<EnvironmentScopeRequiredError>()(
-  "EnvironmentScopeRequiredError",
-  {
-    code: Schema.Literal("insufficient_scope"),
-    requiredScope: AuthEnvironmentScope,
-    requiredPermission: Schema.optionalKey(Schema.String),
-    traceId: TrimmedNonEmptyString,
-  },
-  { httpApiStatus: 403 },
-) {
-  [HttpServerRespondable.symbol]() {
-    return HttpServerResponse.schemaJson(EnvironmentScopeRequiredError)(this, { status: 403 });
-  }
-
-  override get message(): string {
-    return `This request needs the ${this.requiredPermission ?? this.requiredScope} scope, which this client does not have.`;
-  }
-}
-
 /** The host requires approval for this T3 Connect device and nobody has given it yet. */
 export class EnvironmentConnectApprovalPendingError extends Schema.TaggedError<EnvironmentConnectApprovalPendingError>()(
   "EnvironmentConnectApprovalPendingError",
@@ -347,66 +336,6 @@ const EnvironmentAuthenticationErrors = [
   EnvironmentInternalError,
 ] as const;
 
-export class EnvironmentHttpBadRequestError extends Schema.TaggedError<EnvironmentHttpBadRequestError>()(
-  "EnvironmentHttpBadRequestError",
-  {
-    message: Schema.String,
-  },
-  { httpApiStatus: 400 },
-) {
-  [HttpServerRespondable.symbol]() {
-    return HttpServerResponse.schemaJson(EnvironmentHttpBadRequestError)(this, { status: 400 });
-  }
-}
-
-export class EnvironmentHttpUnauthorizedError extends Schema.TaggedError<EnvironmentHttpUnauthorizedError>()(
-  "EnvironmentHttpUnauthorizedError",
-  {
-    message: Schema.String,
-  },
-  { httpApiStatus: 401 },
-) {
-  [HttpServerRespondable.symbol]() {
-    return HttpServerResponse.schemaJson(EnvironmentHttpUnauthorizedError)(this, { status: 401 });
-  }
-}
-
-export class EnvironmentHttpForbiddenError extends Schema.TaggedError<EnvironmentHttpForbiddenError>()(
-  "EnvironmentHttpForbiddenError",
-  {
-    message: Schema.String,
-  },
-  { httpApiStatus: 403 },
-) {
-  [HttpServerRespondable.symbol]() {
-    return HttpServerResponse.schemaJson(EnvironmentHttpForbiddenError)(this, { status: 403 });
-  }
-}
-
-export class EnvironmentHttpInternalServerError extends Schema.TaggedError<EnvironmentHttpInternalServerError>()(
-  "EnvironmentHttpInternalServerError",
-  {
-    message: Schema.String,
-  },
-  { httpApiStatus: 500 },
-) {
-  [HttpServerRespondable.symbol]() {
-    return HttpServerResponse.schemaJson(EnvironmentHttpInternalServerError)(this, { status: 500 });
-  }
-}
-
-export class EnvironmentHttpConflictError extends Schema.TaggedError<EnvironmentHttpConflictError>()(
-  "EnvironmentHttpConflictError",
-  {
-    message: Schema.String,
-  },
-  { httpApiStatus: 409 },
-) {
-  [HttpServerRespondable.symbol]() {
-    return HttpServerResponse.schemaJson(EnvironmentHttpConflictError)(this, { status: 409 });
-  }
-}
-
 export class EnvironmentCloudEndpointUnavailableError extends Schema.TaggedError<EnvironmentCloudEndpointUnavailableError>()(
   "EnvironmentCloudEndpointUnavailableError",
   {
@@ -485,15 +414,6 @@ export class EnvironmentAuthenticatedAuth extends HttpApiMiddleware.Service<
 >()("EnvironmentAuthenticatedAuth", {
   error: EnvironmentAuthenticationErrors,
 }) {}
-
-const EnvironmentHttpCloudErrors = [
-  EnvironmentHttpBadRequestError,
-  EnvironmentHttpUnauthorizedError,
-  EnvironmentHttpForbiddenError,
-  EnvironmentHttpConflictError,
-  EnvironmentHttpInternalServerError,
-  EnvironmentScopeRequiredError,
-] as const;
 
 export const EnvironmentCloudRelayConfigResult = Schema.Struct({
   ok: Schema.Boolean,
@@ -827,6 +747,33 @@ const EnvironmentOrchestrationThreadHistoryErrors = [
 ] as const;
 
 class EnvironmentOrchestrationHttpApi extends HttpApiGroup.make("orchestration")
+  .add(
+    HttpApiEndpoint.get("activity", "/api/orchestration/activity", {
+      headers: OptionalBearerHeaders,
+      success: AgentActivitySnapshot,
+      error: EnvironmentOrchestrationSnapshotErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post(
+      "activityStopThread",
+      "/api/orchestration/activity/threads/:threadId/stop",
+      {
+        headers: OptionalBearerHeaders,
+        params: EnvironmentOrchestrationThreadSnapshotParams,
+        success: OrchestrationV2ForceStopThreadResult,
+        error: EnvironmentOrchestrationThreadSnapshotErrors,
+      },
+    ).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("activitySignalProcess", "/api/orchestration/activity/processes/signal", {
+      headers: OptionalBearerHeaders,
+      payload: ServerSignalProcessInput,
+      success: ServerSignalProcessResult,
+      error: EnvironmentOrchestrationSnapshotErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
   .add(
     HttpApiEndpoint.get("shellSnapshot", "/api/orchestration/shell", {
       headers: OrchestrationProtocolHeaders,
@@ -1249,20 +1196,8 @@ class EnvironmentConnectHttpApi extends HttpApiGroup.make("connect")
       error: EnvironmentHttpCloudErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
   )
-  .add(
-    HttpApiEndpoint.post("health", "/api/t3-connect/health", {
-      payload: RelayCloudEnvironmentHealthRequest,
-      success: RelayEnvironmentHealthResponse,
-      error: EnvironmentHttpCloudErrors,
-    }),
-  )
-  .add(
-    HttpApiEndpoint.post("t3MintCredential", "/api/t3-connect/mint-credential", {
-      payload: RelayCloudMintCredentialRequest,
-      success: RelayEnvironmentMintResponse,
-      error: EnvironmentHttpCloudErrors,
-    }),
-  ) {}
+  .add(EnvironmentConnectHealthEndpoint)
+  .add(EnvironmentConnectMintCredentialEndpoint) {}
 
 /**
  * What a linking environment asks of this one over its link, outside `/mcp`. The handler accepts

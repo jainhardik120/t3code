@@ -8,11 +8,12 @@ import {
   threadTitleActions,
   threadTitleDeadline,
 } from "@t3tools/client-runtime/state/thread-list";
-import { AuthOrchestrationOperateScope, EnvironmentId } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, EnvironmentId, type ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 
 import * as Dialog from "../../components/ui/Dialog";
+import { useThreadAgentActivitySummary } from "../../state/agentActivity";
 import { serverEnvironment } from "../../state/server";
 import { shellEnvironment } from "../../state/shell";
 import {
@@ -53,6 +54,9 @@ export function ThreadHeader(props: {
   readonly cwd: string | null;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
+  /** Absent for drafts, which have no agent yet. */
+  readonly threadId?: ThreadId;
+  readonly onOpenProcesses?: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -125,6 +129,12 @@ export function ThreadHeader(props: {
   }
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
+  const activity = useThreadAgentActivitySummary(environmentId, props.threadId ?? null);
+  // A status such as "Syncing" takes the whole subtitle, so it keeps its accent color alone.
+  const subtitle =
+    activity && !props.subtitleAccent
+      ? [props.subtitle, activity.label].filter(Boolean).join(" · ")
+      : props.subtitle;
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
   const actions: AppBarAction[] = [];
   if (props.hasThreadCwd) {
@@ -135,6 +145,14 @@ export function ThreadHeader(props: {
       disabled: !props.gitControls.canOpenFiles,
       separateBackground: false,
       onPress: filesVisible ? toggleAuxiliaryPane : props.onOpenFilesInspector,
+    });
+  }
+  if (props.onOpenProcesses) {
+    actions.push({
+      accessibilityLabel: gt`Agent processes`,
+      icon: "cpu",
+      separateBackground: false,
+      onPress: props.onOpenProcesses,
     });
   }
   if (props.cwd && serverConfig?.availableEditors.includes("devin")) {
@@ -167,7 +185,7 @@ export function ThreadHeader(props: {
     <AppBar
       title={props.title}
       titleMenu={{ items: titleMenu, paneWidth: panes.contentPaneWidth }}
-      subtitle={props.subtitle}
+      subtitle={subtitle}
       subtitleAccent={props.subtitleAccent}
       onBackToList={goBack}
       backInSplitView={

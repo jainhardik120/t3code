@@ -21,6 +21,10 @@ export { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts
 
 const TICKET_TIMEOUT_MS = 8_000;
 
+/** The media ticket as text, minted even for cookie sessions whose cookie stays on T3's origin. */
+export const issueMediaTicket = (prepared: PreparedConnection) =>
+  mintMediaTicket(prepared).pipe(Effect.map((ticket) => Redacted.value(ticket.ticket)));
+
 /** Reusable across media requests until it expires; only for connections that send credentials. */
 export const mintMediaTicket = Effect.fn("clientRuntime.state.mintMediaTicket")(function* (
   prepared: PreparedConnection,

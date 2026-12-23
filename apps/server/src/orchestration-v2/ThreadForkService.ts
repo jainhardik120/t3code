@@ -96,6 +96,14 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
             : "A subagent cannot start a side chat.",
         });
       }
+      // The copy would have no container, and the agent must not continue outside one.
+      if (input.sourceProjection.thread.containerAgent !== undefined) {
+        return yield* new ThreadForkPlanError({
+          sourceThreadId: input.sourceProjection.thread.id,
+          targetThreadId: input.targetThreadId,
+          cause: "A container agent's thread cannot be forked.",
+        });
+      }
       if (sourceRun !== null && !isForkableSourceRunStatus(sourceRun.status)) {
         return yield* new ThreadForkPlanError({
           sourceThreadId: input.sourceProjection.thread.id,
@@ -103,10 +111,11 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
           cause: forkableSourceRunStatusError(sourceRun),
         });
       }
-      // The remote parent delegated the source thread, not its forks.
+      // The remote parent delegated the source thread, and an agent launched it, not its forks.
       // Nor is a fork a step of the run its source was one of, or part of its move.
       const {
         delegatedFrom: _delegatedFrom,
+        launchedFrom: _launchedFrom,
         workflowRun: _workflowRun,
         handoff: _handoff,
         movedSubagentBranches: _movedSubagentBranches,

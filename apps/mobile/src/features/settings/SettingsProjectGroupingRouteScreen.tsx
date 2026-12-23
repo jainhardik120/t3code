@@ -5,6 +5,7 @@ import type { SidebarProjectGroupingMode } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { BackgroundSyncSection } from "./BackgroundSyncSection";
 import { SettingsScreen } from "./components/SettingsScreen";
 import {
   mobileProjectGroupingModePatch,
@@ -59,6 +60,7 @@ export function SettingsProjectGroupingRouteScreen() {
         contentContainerClassName="gap-3 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
+        <BackgroundSyncSection />
         <LanguageSettingsSection />
         <SettingsSection title={gt`Project grouping`}>
           {GROUPING_OPTIONS.map((option, index) => (

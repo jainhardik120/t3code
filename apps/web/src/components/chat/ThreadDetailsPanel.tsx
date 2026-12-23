@@ -25,6 +25,9 @@ import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 import { ThreadRepositorySections } from "./ThreadRepositorySections";
 import { ThreadServersPanel } from "./ThreadServersPanel";
+import { ThreadProcessesPanel } from "./ThreadProcessesPanel";
+import { ThreadMemoryRow } from "./ThreadMemoryRow";
+import { ThreadDetailsSessionCost } from "./ThreadDetailsSessionCost";
 import {
   ThreadDetailsContext,
   ThreadDetailsUsage,
@@ -79,6 +82,8 @@ interface ThreadDetailsPanelProps extends Pick<
   showOpenInPicker: boolean;
   openInShortcutEnabled: boolean;
   gitCwd: string | null;
+  /** The project's own root, which worktrees share. */
+  projectRoot?: string | null;
   workspaceMutationId: string | null;
   isGitRepo: boolean;
   /** False when no worktree can come from this folder, so it offers no workspace modes. */
@@ -257,6 +262,14 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               displayMode="panel"
             />
           ) : null,
+          memory:
+            density !== "essential" && visible.memory && props.projectRoot ? (
+              <ThreadMemoryRow
+                environmentId={props.environmentId}
+                threadId={props.threadId}
+                projectRoot={props.projectRoot}
+              />
+            ) : null,
           scripts:
             show.scripts && props.activeProjectScripts ? (
               <ProjectScriptsControl
@@ -322,6 +335,14 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             density === "full" && !props.draftId && visible.servers ? (
               <ThreadServersPanel environmentId={props.environmentId} threadId={props.threadId} />
             ) : null,
+          processes:
+            density !== "essential" && !props.draftId && visible.processes ? (
+              <ThreadProcessesPanel
+                environmentId={props.environmentId}
+                threadId={props.threadId}
+                workspaceRoot={props.gitCwd ?? undefined}
+              />
+            ) : null,
           automations:
             density === "full" && !props.draftId && visible.automations ? (
               <ThreadAutomationsPanel
@@ -353,6 +374,13 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             visible.context && props.usage.contextWindow ? (
               <ThreadDetailsContext usage={props.usage.contextWindow} />
             ) : null,
+          sessionCost:
+            visible.sessionCost && !props.draftId ? (
+              <ThreadDetailsSessionCost
+                environmentId={props.environmentId}
+                threadId={props.threadId}
+              />
+            ) : null,
           machineLoad: visible.machineLoad ? (
             <ThreadDetailsMachineLoad environmentId={props.environmentId} />
           ) : null,
@@ -362,8 +390,9 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
             <div className="group/details-items">
               <ThreadDetailsBlocks order={order} blocks={blocks} density={density} />
 
-              {/* Shown only when no section above has content, so an emptied card can be refilled. */}
-              <div className="p-2 group-has-[[data-thread-details-block]:not(:empty)]/details-items:hidden">
+              {/* Shown only when no section above has content, so an emptied card can be refilled.
+                  `:not(:empty)` instead of `>*` makes WebKit restyle the page for each added icon. */}
+              <div className="p-2 group-has-[[data-thread-details-block]>*]/details-items:hidden">
                 <ThreadDetailsControl
                   size="xs"
                   variant="ghost"

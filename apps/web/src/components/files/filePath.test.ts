@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { fileBreadcrumbChildren, fileBreadcrumbs, joinHostPath } from "./filePath";
+import {
+  fileBreadcrumbChildren,
+  fileBreadcrumbs,
+  hostFileExplorerRoot,
+  hostPathWithin,
+  joinHostPath,
+} from "./filePath";
 
 describe("fileBreadcrumbs", () => {
   it("starts host paths outside the workspace at the filesystem root", () => {
@@ -49,6 +55,25 @@ describe("fileBreadcrumbChildren", () => {
       { path: "src/lib", kind: "directory", label: "lib" },
       { path: "src/index.ts", kind: "file", label: "index.ts" },
     ]);
+  });
+});
+
+describe("hostFileExplorerRoot", () => {
+  it.each([
+    ["/m/notes/a.md", "/m", "/m", "notes/a.md"],
+    ["/m/notes/a.md", "/m/", "/m/", "notes/a.md"],
+    ["/other/a.md", "/m", "/other", "a.md"],
+    ["/m/a.md", undefined, "/m", "a.md"],
+    ["~/.claude/a.md", "~/", "~/", ".claude/a.md"],
+    ["C:\\m\\notes\\a.md", "C:\\m", "C:\\m", "notes/a.md"],
+  ])("shows %s under its tree root", (path, explorerRoot, root, selected) => {
+    expect(hostFileExplorerRoot(path, explorerRoot)).toBe(root);
+    expect(hostPathWithin(root, path)).toBe(selected);
+  });
+
+  it("rejects a folder that only shares a name prefix", () => {
+    expect(hostPathWithin("/m", "/mm/a.md")).toBeNull();
+    expect(hostPathWithin("/m/a.md", "/m/a.md")).toBeNull();
   });
 });
 

@@ -1,0 +1,165 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="@drawable/t3_widget_background"
+  android:orientation="vertical"
+  android:paddingHorizontal="16dp"
+  android:paddingVertical="12dp">
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="28dp"
+    android:gravity="center_vertical"
+    android:orientation="horizontal">
+    <TextView
+      android:text="Active threads · 2"
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_weight="1"
+      android:ellipsize="end"
+      android:maxLines="1"
+      android:textColor="@color/t3_widget_text"
+      android:textSize="14sp"
+      android:textStyle="bold" />
+    <TextView
+      android:text="9:41"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:layout_marginStart="8dp"
+      android:maxLines="1"
+      android:textColor="@color/t3_widget_text_secondary"
+      android:textSize="11sp" />
+    <ImageView
+      android:layout_width="34dp"
+      android:layout_height="28dp"
+      android:layout_marginEnd="-8dp"
+      android:contentDescription="@string/t3_widget_refresh"
+      android:scaleType="center"
+      android:src="@drawable/t3_widget_refresh_icon" />
+  </LinearLayout>
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+<LinearLayout
+  android:layout_width="match_parent"
+  android:layout_height="46dp"
+  android:background="?android:attr/selectableItemBackground"
+  android:gravity="center_vertical"
+  android:orientation="horizontal">
+  <ImageView
+    android:layout_width="8dp"
+    android:layout_height="8dp"
+    android:layout_marginEnd="10dp"
+    android:importantForAccessibility="no"
+    android:src="@drawable/t3_widget_dot_needs_you" />
+  <LinearLayout
+    android:layout_width="0dp"
+    android:layout_height="wrap_content"
+    android:layout_weight="1"
+    android:orientation="vertical">
+    <TextView
+      android:text="Fix the login bug"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:ellipsize="end"
+      android:maxLines="1"
+      android:textColor="@color/t3_widget_text"
+      android:textSize="14sp" />
+    <TextView
+      android:text="Needs you · my-app"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:ellipsize="end"
+      android:maxLines="1"
+      android:textColor="@color/t3_widget_text_secondary"
+      android:textSize="12sp" />
+  </LinearLayout>
+  <LinearLayout
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:layout_marginStart="10dp"
+    android:gravity="end"
+    android:orientation="vertical">
+    <Chronometer
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:maxLines="1"
+      android:textColor="@color/t3_widget_text"
+      android:textSize="13sp"
+      android:visibility="gone" />
+    <TextView
+      android:text="286 MB"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:maxLines="1"
+      android:textColor="@color/t3_widget_text_secondary"
+      android:textSize="11sp" />
+  </LinearLayout>
+</LinearLayout>
+<LinearLayout
+  android:layout_width="match_parent"
+  android:layout_height="46dp"
+  android:background="?android:attr/selectableItemBackground"
+  android:gravity="center_vertical"
+  android:orientation="horizontal">
+  <ImageView
+    android:layout_width="8dp"
+    android:layout_height="8dp"
+    android:layout_marginEnd="10dp"
+    android:importantForAccessibility="no"
+    android:src="@drawable/t3_widget_dot_working" />
+  <LinearLayout
+    android:layout_width="0dp"
+    android:layout_height="wrap_content"
+    android:layout_weight="1"
+    android:orientation="vertical">
+    <TextView
+      android:text="Add dark mode"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:ellipsize="end"
+      android:maxLines="1"
+      android:textColor="@color/t3_widget_text"
+      android:textSize="14sp" />
+    <TextView
+      android:text="Working · website"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:ellipsize="end"
+      android:maxLines="1"
+      android:textColor="@color/t3_widget_text_secondary"
+      android:textSize="12sp" />
+  </LinearLayout>
+  <LinearLayout
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:layout_marginStart="10dp"
+    android:gravity="end"
+    android:orientation="vertical">
+    <Chronometer
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:maxLines="1"
+      android:textColor="@color/t3_widget_text"
+      android:textSize="13sp"
+      android:visibility="gone" />
+    <TextView
+      android:text="12% · 310 MB"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:maxLines="1"
+      android:textColor="@color/t3_widget_text_secondary"
+      android:textSize="11sp" />
+  </LinearLayout>
+</LinearLayout>
+
+  </LinearLayout>
+  <TextView
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:paddingStart="18dp"
+    android:textColor="@color/t3_widget_text_secondary"
+    android:textSize="11sp"
+    android:visibility="gone" />
+</LinearLayout>

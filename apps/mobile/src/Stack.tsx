@@ -51,6 +51,7 @@ import {
   type RenderFailureProps,
 } from "./components/RenderErrorBoundary";
 import { ArchivedThreadsRouteScreen } from "./features/archive/ArchivedThreadsRouteScreen";
+import { useAndroidPushRegistration } from "./features/agent-awareness/useAndroidPushRegistration";
 import { ConnectOnboardingRouteScreen } from "./features/cloud/ConnectOnboardingRouteScreen";
 import { AttachmentFileScreen } from "./features/files/AttachmentFileScreen";
 import { ThreadFilesTreeScreen, ThreadFileScreen } from "./features/files/ThreadFilesRouteScreen";
@@ -62,6 +63,8 @@ import {
 import { ReviewCommentComposerSheet } from "./features/review/ReviewCommentComposerSheet";
 import { ReviewSheet } from "./features/review/ReviewSheet";
 import { ThreadTerminalRouteScreen } from "./features/terminal/ThreadTerminalRouteScreen";
+import { ThreadProcessesRouteScreen } from "./features/threads/ThreadProcessesRouteScreen";
+import { ThreadCommandDetailsRouteScreen } from "./features/threads/ThreadCommandDetailsRouteScreen";
 import { DevicePreviewRouteScreen } from "./features/devices/DevicePreviewRouteScreen";
 import { BrowserPreviewRouteScreen } from "./features/browser/BrowserPreviewRouteScreen";
 import { LocalPreviewRouteScreen } from "./features/browser/LocalPreviewRouteScreen";
@@ -504,6 +507,7 @@ function RootStackLayout(props: {
   readonly children: React.ReactNode;
   readonly state: NavigationState;
 }) {
+  useAndroidPushRegistration();
   const pathname = rootPathnameFromState(props.state);
   const workspaceLocation = workspaceLocationFromState(props.state);
   const settingsOpen = settingsOpenIn(
@@ -760,6 +764,16 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: NewTaskThreadSettingsRouteScreen,
       linking: "new/draft/settings",
       options: THREAD_SETTINGS_ROUTE,
+    }),
+    ThreadProcesses: createNativeStackScreen({
+      screen: ThreadProcessesRouteScreen,
+      linking: `${THREAD_LINKING_PREFIX}/processes`,
+      options: pageRoute({ header: "solid" }),
+    }),
+    ThreadCommandDetails: createNativeStackScreen({
+      screen: ThreadCommandDetailsRouteScreen,
+      linking: `${THREAD_LINKING_PREFIX}/commands/:itemId`,
+      options: pageRoute({ header: "solid" }),
     }),
     ThreadTerminal: createNativeStackScreen({
       screen: ThreadTerminalRouteScreen,

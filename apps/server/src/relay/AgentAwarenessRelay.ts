@@ -75,7 +75,8 @@ function eventThreadId(event: OrchestrationV2DomainEvent): ThreadId {
   return event.threadId;
 }
 
-function shouldPublishAgentAwarenessEvent(
+// Exported for the self-hosted FCM sink, which mirrors the relay's event filter.
+export function shouldPublishAgentAwarenessEvent(
   event: OrchestrationV2DomainEvent,
   foreground: boolean,
 ): boolean {

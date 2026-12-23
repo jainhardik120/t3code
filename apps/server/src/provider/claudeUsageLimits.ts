@@ -148,11 +148,28 @@ function makeWindow(
   };
 }
 
+// Newer CLIs stream utilization only here, which the SDK does not yet type.
+const decodeUnifiedWindows = Schema.decodeUnknownOption(
+  Schema.Struct({
+    unifiedWindows: Schema.Record(
+      Schema.String,
+      Schema.Struct({ utilization: Schema.Number, resetsAt: Schema.optional(Schema.Number) }),
+    ),
+  }),
+);
+
 /** Stream utilization is 0-1. Drop unnamed overage buckets until probed to avoid unreconcilable rows. */
 export function claudeRateLimitEventToUpdate(
   info: SDKRateLimitInfo,
   names: ClaudeScopedLimitNames,
 ): ProviderUsageLimitsUpdate | undefined {
+  const unified = Option.getOrUndefined(decodeUnifiedWindows(info))?.unifiedWindows ?? {};
+  const unifiedWindows = Object.entries(unified).flatMap(([id, window]) =>
+    id in WINDOWS
+      ? [makeWindow(id, window.utilization * 100, isoFromEpochSeconds(window.resetsAt))]
+      : [],
+  );
+  if (unifiedWindows.length > 0) return { windows: unifiedWindows };
   const type: string | undefined = info.rateLimitType;
   if (!type || typeof info.utilization !== "number") {
     return undefined;

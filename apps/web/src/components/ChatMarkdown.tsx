@@ -84,6 +84,7 @@ import React, {
   Suspense,
   type ComponentProps,
   type ClipboardEvent as ReactClipboardEvent,
+  type MouseEvent as ReactMouseEvent,
   use,
   memo,
   useEffect,
@@ -98,8 +99,7 @@ import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { parseWorkflowRunHref } from "@t3tools/shared/workflowRunLinks";
 import { Link } from "@tanstack/react-router";
 import { AssistantCitationEmbed } from "./chat/AssistantCitationChip";
-import { MarkdownThreadLink } from "./chat/MarkdownThreadLink";
-import { configuredHostedAppUrl } from "../hostedPairing";
+import { MarkdownThreadLink, threadLinkOrigins } from "./chat/MarkdownThreadLink";
 import { artifactTemplateFromHastProperties } from "@t3tools/shared/codexArtifactTemplates";
 import {
   decodeMarkdownLinkEscapes,
@@ -159,6 +159,7 @@ import { hostEnvironmentIdAtom, primaryEnvironmentIdAtom } from "../state/primar
 import { cn } from "../lib/utils";
 import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
 import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
+import { FileLinkOpenerContext } from "./files/fileLinkOpener";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { findLatestTurnChangingFile } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { useOpenIssueLink } from "../lib/openIssueLink";
@@ -252,6 +253,8 @@ import {
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
+import { homePathTransform } from "./chat/markdownHomePaths";
+import { useHiddenHomeDirectories, useHomePathDisplay } from "../hooks/useHomePathDisplay";
 import { handleMarkdownFragmentClick } from "./chat/markdownFragments";
 import { hastHasText, hastPlainTextDeep, plainHastText } from "./chat/markdownHast.logic";
 import {
@@ -362,7 +365,7 @@ function CodexArtifactTemplateCard(props: {
           <Icon aria-hidden className="size-5" />
         </span>
         <div className="min-w-0">
-          <div className="truncate text-sm font-medium text-foreground">
+          <div dir="auto" className="truncate text-sm font-medium text-foreground">
             {props.template.displayName}
           </div>
           <div className="text-xs text-muted-foreground">{presentationLabel}</div>
@@ -467,13 +470,8 @@ function safeUrl(value: string): string {
     : "";
 }
 
-// A thread route on this page's origin, the configured hosted app, or the message's own server.
 const parseChatThreadLinkHref = (href: string, environmentId: EnvironmentId | null) =>
-  parseThreadLinkHref(href, [
-    window.location.origin,
-    configuredHostedAppUrl(),
-    ...(environmentId ? [readPreparedConnection(environmentId)?.httpBaseUrl ?? ""] : []),
-  ]);
+  parseThreadLinkHref(href, threadLinkOrigins(environmentId));
 
 function markdownUrlTransform(href: string) {
   if (parseAssistantCitationHref(href)) return href;
@@ -831,6 +829,7 @@ function useChatMarkdownState(
   const openPreview = useAtomCommand(previewEnvironment.open, {
     reportFailure: false,
   });
+  const openFileLink = use(FileLinkOpenerContext);
   const pullRequestLinking = usePullRequestLinking(threadRef?.environmentId);
   const environmentId = threadRef?.environmentId ?? explicitEnvironmentId ?? null;
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -1016,6 +1015,8 @@ function useChatMarkdownState(
   // Subscribe so hydrated settings apply before the anchor synchronously decides whether to intercept _blank.
   const linkTargetPreference = useClientSettings((settings) => settings.browserLinkTarget);
   const mathEnabled = useClientSettings((settings) => settings.mathRenderingEnabled);
+  const homePathDisplay = useHomePathDisplay();
+  const hiddenHomes = useHiddenHomeDirectories();
   // Keyed by the file links found, not the text, so streamed text that adds none keeps the
   // renderer context, and every block reading it, unchanged.
   // A template literal marks the key as a string, so the compiler memoizes the maps on its value.
@@ -1184,12 +1185,20 @@ function useChatMarkdownState(
       caseInsensitiveMatch()
     );
   };
-  const openFileInPanel = (fileLinkMeta: MarkdownFileLinkMeta, panelPath: string) => {
+  const openFileInPanel = (
+    fileLinkMeta: MarkdownFileLinkMeta,
+    panelPath: string,
+    isDirectory: boolean,
+  ) => {
     if (!threadRef) return;
-    const openAt = (path: string) =>
+    if (isDirectory) {
       useRightPanelStore
         .getState()
-        .openFile(threadRef, resolvePanelFilePath(threadRef, path, cwd), fileLinkMeta.line);
+        .openFile(threadRef, resolvePanelFilePath(threadRef, panelPath, cwd));
+      return;
+    }
+    const openAt = (path: string) =>
+      openFileLink(threadRef, resolvePanelFilePath(threadRef, path, cwd), fileLinkMeta.line);
     if (
       fileLinkMeta.workspaceLookupPath === null ||
       !cwd ||
@@ -1269,7 +1278,6 @@ function useChatMarkdownState(
         isAppBundle={isAppBundle}
         workspaceRelativePath={fileLinkMeta.workspaceRelativePath}
         panelPath={isAppBundle ? null : panelPath}
-        line={fileLinkMeta.line}
         label={fileLinkLabel(
           {
             path: fileLinkMeta.filePath,
@@ -1303,7 +1311,7 @@ function useChatMarkdownState(
         resolveCopyPaths={async () =>
           markdownFileCopyPaths(fileLinkMeta, await resolveHostPath(), cwd)
         }
-        onOpenInPanel={(path) => openFileInPanel(fileLinkMeta, path)}
+        onOpenInPanel={(path, isDirectory) => openFileInPanel(fileLinkMeta, path, isDirectory)}
         resolveOpenInDiff={() => resolveOpenInDiff(fileLinkMeta)}
         onOpenMedia={
           threadRef && canPreviewMedia
@@ -1357,6 +1365,8 @@ function useChatMarkdownState(
     inlineCodeFileLinkMetaByText,
     inline,
     mathEnabled,
+    homePathDisplay,
+    hiddenHomes,
     isStreaming,
     previewMarkdownFences,
     linkTargetPreference,
@@ -1409,6 +1419,12 @@ const CITATION_ENDS_BLOCK = new RegExp(
   String.raw`^[ \t]*(?:$|\n[ \t]*(?:\n|$)|\n[ \t>]*${LIST_MARKER})`,
 );
 
+// Native word selection stops at spaces, dots and hyphens, so a double-click takes the whole snippet.
+function selectInlineCode(event: ReactMouseEvent<HTMLElement>) {
+  const code = (event.target as Element).closest("code[data-inline-code]");
+  if (code) event.currentTarget.ownerDocument.getSelection()?.selectAllChildren(code);
+}
+
 function markdownHeadingRenderer(level: 1 | 2 | 3 | 4 | 5 | 6) {
   const Tag = `h${level}` as const;
   return function MarkdownHeading({
@@ -1438,6 +1454,7 @@ function MarkdownCode({
     inlineCodeFileLinkMetaByText,
     fileLinkChip,
     windowsDrivePaths,
+    homePathDisplay,
   } = use(ChatMarkdownRendererContext);
   if (node?.properties?.dataInlineCode != null) {
     const codeText = nodeToPlainText(children);
@@ -1455,6 +1472,14 @@ function MarkdownCode({
         `\`${codeText}\``,
         true,
         inlineCodeFilePathCandidate(codeText) ?? codeText.trim(),
+      );
+    }
+    const shownText = homePathDisplay(codeText);
+    if (shownText !== codeText) {
+      return (
+        <code {...props} className={className}>
+          {shownText}
+        </code>
       );
     }
   }
@@ -2200,6 +2225,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       isStreaming,
       onRunShellCommand,
       previewMarkdownFences,
+      homePathDisplay,
     } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
     const codeBlock = extractCodeBlock(children);
@@ -2223,7 +2249,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
         >
           <SuspenseShikiCodeBlock
             className={codeBlock.className}
-            code={codeBlock.code}
+            code={homePathDisplay(codeBlock.code)}
             themeName={diffThemeName}
             isStreaming={isStreaming}
           />
@@ -2354,7 +2380,7 @@ function parseOptions(
 ): MarkdownParseOptions {
   let byFlags = markdownOptions.get(extensions);
   if (!byFlags) markdownOptions.set(extensions, (byFlags = new Map()));
-  const key = `${+flags.math}${+flags.breaks}${+flags.escapeHtml}${+flags.insights}${+flags.speechOffsets}`;
+  const key = `${+flags.math}${+flags.breaks}${+flags.escapeHtml}${+flags.insights}${+flags.questions}${+flags.speechOffsets}`;
   let options = byFlags.get(key);
   if (!options) byFlags.set(key, (options = { ...flags, extensions }));
   return options;
@@ -2362,18 +2388,21 @@ function parseOptions(
 
 const markdownRenderers = new WeakMap<
   MarkdownParseOptions,
-  ReturnType<typeof createMarkdownRenderer>
+  Map<string, ReturnType<typeof createMarkdownRenderer>>
 >();
 
-function markdownRenderer(markdown: MarkdownParseOptions) {
-  let renderer = markdownRenderers.get(markdown);
+function markdownRenderer(markdown: MarkdownParseOptions, hiddenHomes: string) {
+  let byHomes = markdownRenderers.get(markdown);
+  if (!byHomes) markdownRenderers.set(markdown, (byHomes = new Map()));
+  let renderer = byHomes.get(hiddenHomes);
   if (!renderer) {
     renderer = createMarkdownRenderer({
       markdown,
       components: CHAT_MARKDOWN_COMPONENTS,
       urlTransform: markdownUrlTransform,
+      transform: homePathTransform(hiddenHomes),
     });
-    markdownRenderers.set(markdown, renderer);
+    byHomes.set(hiddenHomes, renderer);
   }
   return renderer;
 }
@@ -2409,6 +2438,8 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
     cwd,
     headingLevelOffset,
     homeDirectory,
+    hiddenHomes,
+    homePathDisplay,
     imageBaseDir,
     inlineCodeFileLinkMetaByText,
     onTaskListChange,
@@ -2416,7 +2447,7 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
   } = state;
   const options: MarkdownIslandOptions = {
     components: CHAT_MARKDOWN_COMPONENTS,
-    variant: String(headingLevelOffset),
+    variant: `${headingLevelOffset}${hiddenHomes}`,
     // The inline code map only holds spans the resolver below accepts, so it cannot change an island.
     islandInputs: [skills, cwd, imageBaseDir ?? cwd, homeDirectory, onTaskListChange !== undefined],
     isIsland: (node) => {
@@ -2468,6 +2499,14 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
             style: `${authored}${authored ? ";" : ""}--list-gutter:${gutter["--list-gutter"]}`,
           });
         }
+        case "code": {
+          if (node.properties.dataInlineCode == null) return node;
+          const codeText = hastPlainTextDeep(node);
+          const shownText = homePathDisplay(codeText);
+          return shownText === codeText
+            ? node
+            : { ...node, children: [{ type: "text", value: shownText }] };
+        }
         case "input":
           return node.properties.type === "checkbox"
             ? withProperties(node, { readOnly: true })
@@ -2485,15 +2524,17 @@ const MarkdownSource = memo(function MarkdownSource({
   text,
   offset,
   markdown,
+  hiddenHomes,
   cache,
 }: {
   text: string;
   offset: number;
   markdown: MarkdownParseOptions;
+  hiddenHomes: string;
   /** The text will not change again; streamed text would only fill the cache with prefixes. */
   cache: boolean;
 }) {
-  const render = markdownRenderer(markdown);
+  const render = markdownRenderer(markdown, hiddenHomes);
   const entry = render.parse(text, offset);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Caching during render would make React Compiler rebuild the element when `cache` flips.
   useEffect(() => {
@@ -2512,17 +2553,21 @@ const MarkdownSource = memo(function MarkdownSource({
 const EMPTY_MARKDOWN_ELEMENTS: ReadonlyArray<React.ReactElement> = [];
 const finishedMarkdownElementsCache = new WeakMap<
   ReadonlyArray<string>,
-  WeakMap<MarkdownParseOptions, ReadonlyArray<React.ReactElement>>
+  WeakMap<
+    MarkdownParseOptions,
+    { readonly hiddenHomes: string; readonly elements: ReadonlyArray<React.ReactElement> }
+  >
 >();
 
 function getFinishedMarkdownElements(
   finishedBlocks: ReadonlyArray<string>,
   markdown: MarkdownParseOptions,
+  hiddenHomes: string,
 ): ReadonlyArray<React.ReactElement> {
   if (finishedBlocks.length === 0) return EMPTY_MARKDOWN_ELEMENTS;
   let byOptions = finishedMarkdownElementsCache.get(finishedBlocks);
   const cached = byOptions?.get(markdown);
-  if (cached !== undefined) return cached;
+  if (cached !== undefined && cached.hiddenHomes === hiddenHomes) return cached.elements;
   const elements: Array<React.ReactElement> = [];
   let offset = 0;
   for (let index = 0; index < finishedBlocks.length; index += 1) {
@@ -2534,6 +2579,7 @@ function getFinishedMarkdownElements(
         text={source}
         offset={offset}
         markdown={markdown}
+        hiddenHomes={hiddenHomes}
         cache
       />,
     );
@@ -2543,7 +2589,7 @@ function getFinishedMarkdownElements(
     byOptions = new WeakMap();
     finishedMarkdownElementsCache.set(finishedBlocks, byOptions);
   }
-  byOptions.set(markdown, elements);
+  byOptions.set(markdown, { hiddenHomes, elements });
   return elements;
 }
 
@@ -2591,6 +2637,7 @@ function ChatMarkdown({
     breaks: lineBreaks,
     escapeHtml: !parseRawHtml,
     speechOffsets,
+    questions: renderInsights,
     insights:
       renderInsights &&
       (streamingBlocks !== null
@@ -2606,16 +2653,22 @@ function ChatMarkdown({
             text={text}
             offset={0}
             markdown={markdown}
+            hiddenHomes={componentState.hiddenHomes}
             cache={!props.isStreaming}
           />,
         ]
       : [
-          ...getFinishedMarkdownElements(streamingBlocks.finished, markdown),
+          ...getFinishedMarkdownElements(
+            streamingBlocks.finished,
+            markdown,
+            componentState.hiddenHomes,
+          ),
           <MarkdownSource
             key={streamingBlocks.finished.length}
             text={streamingBlocks.tail}
             offset={streamingBlocks.finishedLength}
             markdown={markdown}
+            hiddenHomes={componentState.hiddenHomes}
             // Every block before the last is finished, so its parse can be reused.
             cache={!props.isStreaming}
           />,
@@ -2634,6 +2687,7 @@ function ChatMarkdown({
         componentState.isStreaming && (!remounted || text !== textAtMount) ? "" : undefined
       }
       onCopy={handleCopy}
+      onDoubleClick={selectInlineCode}
     >
       <ChatMarkdownRendererContext value={componentState}>{sources}</ChatMarkdownRendererContext>
       {localMediaPreview ? (

@@ -1,0 +1,161 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="@drawable/t3_widget_background"
+  android:orientation="vertical"
+  android:paddingHorizontal="16dp"
+  android:paddingVertical="12dp">
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="28dp"
+    android:gravity="center_vertical"
+    android:orientation="horizontal">
+    <TextView
+      android:text="My server"
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_weight="1"
+      android:ellipsize="end"
+      android:maxLines="1"
+      android:textColor="@color/t3_widget_text"
+      android:textSize="14sp"
+      android:textStyle="bold" />
+    <TextView
+      android:text="9:41"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:layout_marginStart="8dp"
+      android:maxLines="1"
+      android:textColor="@color/t3_widget_text_secondary"
+      android:textSize="11sp" />
+    <ImageView
+      android:layout_width="34dp"
+      android:layout_height="28dp"
+      android:layout_marginEnd="-8dp"
+      android:contentDescription="@string/t3_widget_refresh"
+      android:scaleType="center"
+      android:src="@drawable/t3_widget_refresh_icon" />
+  </LinearLayout>
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_weight="1"
+    android:orientation="vertical">
+<LinearLayout
+  android:layout_width="match_parent"
+  android:layout_height="0dp"
+  android:layout_weight="1"
+  android:gravity="center_vertical"
+  android:orientation="vertical">
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="horizontal">
+    <TextView
+      android:text="CPU"
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_weight="1"
+      android:maxLines="1"
+      android:textColor="@color/t3_widget_text_secondary"
+      android:textSize="12sp" />
+    <TextView
+      android:text="26%"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:maxLines="1"
+      android:textColor="@color/t3_widget_text"
+      android:textSize="12sp" />
+  </LinearLayout>
+  <FrameLayout
+    android:layout_width="match_parent"
+    android:layout_height="6dp"
+    android:layout_marginTop="2dp">
+    <ProgressBar
+      style="?android:attr/progressBarStyleHorizontal"
+      android:layout_width="match_parent"
+      android:layout_height="6dp"
+      android:progressDrawable="@drawable/t3_widget_bar_low"
+      android:progress="26" />
+  </FrameLayout>
+</LinearLayout>
+<LinearLayout
+  android:layout_width="match_parent"
+  android:layout_height="0dp"
+  android:layout_weight="1"
+  android:gravity="center_vertical"
+  android:orientation="vertical">
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="horizontal">
+    <TextView
+      android:text="Memory"
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_weight="1"
+      android:maxLines="1"
+      android:textColor="@color/t3_widget_text_secondary"
+      android:textSize="12sp" />
+    <TextView
+      android:text="8.8 / 14.5 GB"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:maxLines="1"
+      android:textColor="@color/t3_widget_text"
+      android:textSize="12sp" />
+  </LinearLayout>
+  <FrameLayout
+    android:layout_width="match_parent"
+    android:layout_height="6dp"
+    android:layout_marginTop="2dp">
+    <ProgressBar
+      style="?android:attr/progressBarStyleHorizontal"
+      android:layout_width="match_parent"
+      android:layout_height="6dp"
+      android:progressDrawable="@drawable/t3_widget_bar_low"
+      android:progress="61" />
+  </FrameLayout>
+</LinearLayout>
+<LinearLayout
+  android:layout_width="match_parent"
+  android:layout_height="0dp"
+  android:layout_weight="1"
+  android:gravity="center_vertical"
+  android:orientation="vertical">
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="horizontal">
+    <TextView
+      android:text="Swap"
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_weight="1"
+      android:maxLines="1"
+      android:textColor="@color/t3_widget_text_secondary"
+      android:textSize="12sp" />
+    <TextView
+      android:text="6.6 / 12.0 GB"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:maxLines="1"
+      android:textColor="@color/t3_widget_text"
+      android:textSize="12sp" />
+  </LinearLayout>
+  <FrameLayout
+    android:layout_width="match_parent"
+    android:layout_height="6dp"
+    android:layout_marginTop="2dp">
+    <ProgressBar
+      style="?android:attr/progressBarStyleHorizontal"
+      android:layout_width="match_parent"
+      android:layout_height="6dp"
+      android:progressDrawable="@drawable/t3_widget_bar_low"
+      android:progress="55" />
+  </FrameLayout>
+</LinearLayout>
+
+  </LinearLayout>
+</LinearLayout>

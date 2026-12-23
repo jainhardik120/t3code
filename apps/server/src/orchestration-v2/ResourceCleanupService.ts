@@ -3,6 +3,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
@@ -12,6 +13,7 @@ import {
   resolveAttachmentPathById,
 } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as ContainerAgentRuntime from "../containerAgents/ContainerAgentRuntime.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
@@ -20,7 +22,14 @@ import * as TerminalManager from "../terminal/Manager.ts";
 export class ResourceCleanupError extends Schema.TaggedError<ResourceCleanupError>()(
   "ResourceCleanupError",
   {
-    operation: Schema.Literals(["terminal", "preview", "device", "attachment", "scheduled-tasks"]),
+    operation: Schema.Literals([
+      "terminal",
+      "preview",
+      "device",
+      "attachment",
+      "scheduled-tasks",
+      "container-agent",
+    ]),
     threadId: Schema.optional(Schema.String),
     attachmentId: Schema.optional(Schema.String),
     cause: Schema.Defect(),
@@ -33,6 +42,7 @@ export class ResourceCleanupService extends Context.Reference<{
   readonly cleanupPreviews: (threadId: string) => Effect.Effect<void, ResourceCleanupError>;
   /** Releases the thread's device claims, as `device_close` does; the devices stay booted. */
   readonly cleanupDevices: (threadId: ThreadId) => Effect.Effect<void, ResourceCleanupError>;
+  readonly cleanupContainerAgent: (threadId: ThreadId) => Effect.Effect<void, ResourceCleanupError>;
   readonly cleanupAttachments: (
     attachmentIds: ReadonlyArray<string>,
   ) => Effect.Effect<void, ResourceCleanupError>;
@@ -42,6 +52,7 @@ export class ResourceCleanupService extends Context.Reference<{
     cleanupTerminals: () => Effect.void,
     cleanupPreviews: () => Effect.void,
     cleanupDevices: () => Effect.void,
+    cleanupContainerAgent: () => Effect.void,
     cleanupAttachments: () => Effect.void,
   }),
 }) {}
@@ -54,6 +65,9 @@ export const layer = Layer.effect(
     const devices = yield* DeviceService.DeviceService;
     const fileSystem = yield* FileSystem.FileSystem;
     const config = yield* ServerConfig.ServerConfig;
+    const containerAgents = yield* Effect.serviceOption(
+      ContainerAgentRuntime.ContainerAgentRuntime,
+    );
     const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
     return {
       cleanupScheduledTasks: Effect.fn("ResourceCleanupService.cleanupScheduledTasks")(function (
@@ -104,6 +118,17 @@ export const layer = Layer.effect(
         const [failure] = failures;
         if (failure !== undefined)
           return yield* new ResourceCleanupError({ operation: "device", threadId, cause: failure });
+      }),
+      cleanupContainerAgent: Effect.fn("ResourceCleanupService.cleanupContainerAgent")(function (
+        threadId: ThreadId,
+      ) {
+        const removed = Option.isNone(containerAgents)
+          ? Effect.void
+          : containerAgents.value.remove(threadId);
+        return Effect.mapError(
+          removed,
+          (cause) => new ResourceCleanupError({ operation: "container-agent", threadId, cause }),
+        );
       }),
       cleanupAttachments: Effect.fn("ResourceCleanupService.cleanupAttachments")(function (
         attachmentIds: ReadonlyArray<string>,

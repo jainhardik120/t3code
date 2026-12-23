@@ -7,13 +7,18 @@ import * as Socket from "effect/socket/Socket";
 // (nginx proxy_read_timeout, AWS ALB), and a suspended client stops pinging.
 export const SOCKET_HEARTBEAT_INTERVAL = Duration.seconds(20);
 
+// A phone in the background wakes its radio for each frame, so it gets fewer.
+export const MOBILE_SOCKET_HEARTBEAT_INTERVAL = Duration.seconds(50);
+
 // RPC clients count any decoded frame as liveness and ignore unsolicited pongs.
 export const SOCKET_HEARTBEAT_FRAME = '{"_tag":"Pong"}';
 
-const SOCKET_HEARTBEAT_INTERVAL_NANOS = Duration.toNanosUnsafe(SOCKET_HEARTBEAT_INTERVAL);
-
 /** Server side: writes a heartbeat frame after an idle interval for as long as the writer is open. */
-export function withSocketHeartbeat(socket: Socket.Socket): Socket.Socket {
+export function withSocketHeartbeat(
+  socket: Socket.Socket,
+  interval: Duration.Duration = SOCKET_HEARTBEAT_INTERVAL,
+): Socket.Socket {
+  const intervalNanos = Duration.toNanosUnsafe(interval);
   return Socket.make({
     reader: socket.reader,
     writer: Effect.gen(function* () {
@@ -28,7 +33,7 @@ export function withSocketHeartbeat(socket: Socket.Socket): Socket.Socket {
       const heartbeatLoop = Effect.gen(function* () {
         for (;;) {
           const remainingNanos =
-            SOCKET_HEARTBEAT_INTERVAL_NANOS - (clock.monotonicTimeNanosUnsafe() - lastWriteNanos);
+            intervalNanos - (clock.monotonicTimeNanosUnsafe() - lastWriteNanos);
           if (remainingNanos > 0n) {
             yield* Effect.sleep(Duration.nanos(remainingNanos));
             continue;

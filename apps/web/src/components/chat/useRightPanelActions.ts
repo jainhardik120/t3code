@@ -178,6 +178,11 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     useRightPanelStore.getState().open(activeThreadRef, "files");
   };
   const addFilesSurfaceStable = useStableCallback(addFilesSurface);
+  const addPortSurface = () => {
+    if (!activeThreadRef) return;
+    useRightPanelStore.getState().openPort(activeThreadRef, null);
+  };
+  const addPortSurfaceStable = useStableCallback(addPortSurface);
   const addPullRequestsSurface = () => {
     if (!activeThreadRef || !pullRequestsSurfaceAvailable) return;
     useRightPanelStore.getState().open(activeThreadRef, "pull-requests");
@@ -197,9 +202,11 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     useRightPanelStore.getState().open(activeThreadRef, "device");
   };
   const addDeviceSurfaceStable = useStableCallback(addDeviceSurface);
-  const openFileSurface = (relativePath: string, tabMode?: FileTabMode) => {
+  const openFileSurface = (relativePath: string, tabMode?: FileTabMode, explorerRoot?: string) => {
     if (!activeThreadRef || !activeProject) return;
-    useRightPanelStore.getState().openFile(activeThreadRef, relativePath, undefined, tabMode);
+    useRightPanelStore
+      .getState()
+      .openFile(activeThreadRef, relativePath, undefined, tabMode, explorerRoot);
   };
   const openFileSurfaceStable = useStableCallback(openFileSurface);
   const keepFileSurface = (relativePath: string) => {
@@ -365,6 +372,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     addDeviceSurfaceStable,
     addDiffSurfaceStable,
     addFilesSurfaceStable,
+    addPortSurfaceStable,
     addPullRequestSurfaceStable,
     addPullRequestsSurfaceStable,
     addSubagentsSurfaceStable,

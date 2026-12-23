@@ -8,10 +8,12 @@ import {
   resolveProviderInstanceEnabled,
   type UsageAccessRequest,
   USAGE_CONTRACT_VERSION,
+  type ThreadUsageCost,
   type ServerSettings as ServerSettingsValue,
   type UsageProviderKind,
   type UsageSource,
   type UsagePricing,
+  UsageDay,
   UsageSummary,
   type UsageSummaryInput,
   UsageReadError,
@@ -48,6 +50,7 @@ import type {
   UsageRecord,
 } from "@t3tools/provider-core/server/usage";
 import { grokUsageFormat } from "./grokTranscriptUsage.ts";
+import { summarizeTurnBuckets, type TurnUsageTotals } from "./turnUsage.ts";
 import {
   canonicalModelFilter,
   makeUsageDayFormatter,
@@ -167,14 +170,19 @@ const decodeScanCacheFile = Schema.decodeUnknownEffect(ScanCacheJson);
 
 function decodeSnapshot(document: unknown) {
   const files = decodeScanCache(document, transcriptFormats);
-  const saved = document as { readonly baseId?: unknown; readonly files?: unknown } | null;
+  const saved = document as {
+    readonly baseId?: unknown;
+    readonly files?: unknown;
+    readonly order?: unknown;
+  } | null;
+  const paths =
+    typeof saved?.files === "object" && saved.files !== null ? Object.keys(saved.files) : undefined;
   return {
     files,
+    paths: paths ?? [],
+    order: saved?.order,
     id: typeof saved?.baseId === "string" ? saved.baseId : undefined,
-    complete:
-      typeof saved?.files === "object" &&
-      saved.files !== null &&
-      Object.keys(saved.files).length === files.size,
+    complete: paths?.length === files.size,
   };
 }
 
@@ -229,6 +237,9 @@ interface FileMeta {
   isolatedAtCollisionVersion: number;
   isolated: boolean;
 }
+
+/** Tags thread records written before a turn, which count only towards its running total. */
+const EARLIER_TURNS_SOURCE = "earlier";
 
 const fileMetaCache = new WeakMap<CachedFile, FileMeta>();
 
@@ -330,6 +341,24 @@ export class UsageService extends Context.Service<
   UsageService,
   {
     readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
+    /** Cost of one provider session, or null when it has no transcript here. */
+    readonly readSessionCost: (
+      sessionId: string,
+    ) => Effect.Effect<ThreadUsageCost | null, UsageReadError>;
+    /** What the given sessions recorded in a time span, or null when nothing was. */
+    readonly readTurnUsage: (turn: {
+      readonly sessionIds: ReadonlyArray<string>;
+      /** Every session of the thread, for the running total up to the turn's end. */
+      readonly threadSessionIds: ReadonlyArray<string>;
+      readonly sinceMs: number;
+      readonly untilMs: number;
+    }) => Effect.Effect<TurnUsageTotals | null, UsageReadError>;
+    /** Usage over any span, in buckets counted from `sinceTimeMs`. Too large to send to a client. */
+    readonly readSpan: (span: {
+      readonly sinceTimeMs: number;
+      readonly untilTimeMs: number;
+      readonly bucketMs: number;
+    }) => Effect.Effect<UsageSummary["buckets"], UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
   }
 >()("t3/usage/UsageService") {}
@@ -963,68 +992,63 @@ export const make = Effect.gen(function* () {
 
   let base: ReturnType<typeof scanCacheBase> | undefined;
   let scanCacheLoaded = false;
-  let unmergedLegacyPath: string | undefined;
+  const unmergedLegacyPaths = new Set<string>();
   // Share first loads so concurrent readers cannot scan against a still-empty cache.
   const ensureScanCacheLoaded = yield* Effect.cached(
     Effect.gen(function* () {
       const readDocument = (filePath: string) =>
         fileSystem.readFileString(filePath).pipe(
           Effect.flatMap((raw) => decodeScanCacheFile(raw)),
-          Effect.catchCause(() => Effect.succeed(null)),
+          Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
+          Effect.catchCause(() => Effect.succeed("unreadable" as const)),
         );
-      let document = yield* readDocument(scanCachePath);
+      const saved = yield* readDocument(scanCachePath);
+      let document = saved === "unreadable" ? null : saved;
       const current = document !== null;
-      let legacyPath: string | undefined;
-      for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
-        if (document !== null) break;
-        legacyPath = path.join(config.stateDir, fileName);
-        document = yield* readDocument(legacyPath);
-        cacheDirty = document !== null;
-      }
-      if (document === null) {
-        scanCacheLoaded = true;
-        return;
-      }
       const snapshot = decodeSnapshot(document);
-      const decoded = snapshot.files;
+      let decoded = snapshot.files;
       let complete = snapshot.complete;
-      if (current && snapshot.id !== undefined) {
-        if (complete) base = scanCacheBase(snapshot.id, decoded);
+      if (snapshot.id !== undefined) {
+        const loaded = scanCacheBase(snapshot.id, decoded, snapshot.paths);
+        if (complete) base = loaded;
         const changes = yield* readDocument(changesPath);
-        if (changes !== null) {
+        if (changes !== null && changes !== "unreadable") {
           const patch = decodeSnapshot(changes);
           if (patch.id === snapshot.id) {
-            complete = complete && patch.complete;
             for (const [path, entry] of patch.files) decoded.set(path, entry);
+            const restored = loaded.restoreOrder(decoded, patch);
+            complete = complete && patch.complete && restored !== undefined;
+            decoded = restored ?? decoded;
             document = changes;
           }
         }
       }
-      // An older version's changes file holds usage its snapshot lacks, deleted transcripts
-      // included. One that could not be read stays on disk with its snapshot, and is merged on a
-      // later start, after this version's cache was saved without it.
-      let legacy = current ? undefined : snapshot;
-      for (const fileName of current ? LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES : []) {
-        legacyPath = path.join(config.stateDir, fileName);
-        const saved = yield* readDocument(legacyPath);
-        if (saved === null) continue;
-        legacy = decodeSnapshot(saved);
-        // An older server sharing this directory may have saved usage this cache never held.
+      // An older server sharing this directory may have saved usage this cache never held, and an
+      // older version's changes file holds usage its snapshot lacks, deleted transcripts included.
+      // One that could not be read stays on disk with its snapshot, and is merged on a later start,
+      // after this version's cache was saved without it.
+      for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
+        const hasChanges = LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES.some(
+          (name) => name === fileName,
+        );
+        if (document !== null && !hasChanges) break;
+        const legacyPath = path.join(config.stateDir, fileName);
+        let legacyDocument = yield* readDocument(legacyPath);
+        if (legacyDocument === null) continue;
+        if (legacyDocument === "unreadable") {
+          unmergedLegacyPaths.add(legacyPath);
+          continue;
+        }
+        const legacy = decodeSnapshot(legacyDocument);
         for (const [path, entry] of legacy.files) {
           if (decoded.has(path)) continue;
           decoded.set(path, entry);
           cacheDirty = true;
         }
-        break;
-      }
-      if (legacy?.id !== undefined && legacyPath !== undefined) {
-        const changes = yield* fileSystem.readFileString(`${legacyPath}.changes`).pipe(
-          Effect.flatMap((raw) => decodeScanCacheFile(raw)),
-          Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)),
-          Effect.catchCause(() => Effect.succeed("unreadable" as const)),
-        );
+        const changes =
+          legacy.id === undefined ? null : yield* readDocument(`${legacyPath}.changes`);
         if (changes === "unreadable") {
-          unmergedLegacyPath = legacyPath;
+          unmergedLegacyPaths.add(legacyPath);
         } else if (changes !== null) {
           const patch = decodeSnapshot(changes);
           if (patch.id === legacy.id) {
@@ -1035,9 +1059,13 @@ export const make = Effect.gen(function* () {
                 decoded.set(path, entry);
               }
             }
-            if (!current) document = changes;
+            legacyDocument = changes;
             cacheDirty = true;
           }
+        }
+        if (document === null) {
+          document = legacyDocument;
+          cacheDirty = true;
         }
       }
       for (const [path, entry] of decoded) setFileCache(path, entry);
@@ -1211,7 +1239,7 @@ export const make = Effect.gen(function* () {
   const removeSupersededCacheFiles = Effect.gen(function* () {
     for (const fileName of LEGACY_SCAN_CACHE_FILE_NAMES) {
       const legacyPath = path.join(config.stateDir, fileName);
-      if (legacyPath === unmergedLegacyPath) continue;
+      if (unmergedLegacyPaths.has(legacyPath)) continue;
       yield* fileSystem.remove(legacyPath).pipe(Effect.ignore);
       yield* fileSystem.remove(`${legacyPath}.changes`).pipe(Effect.ignore);
     }
@@ -1245,7 +1273,8 @@ export const make = Effect.gen(function* () {
         const changes = base?.changes(fileCache);
         const snapshot =
           changes === undefined ? scanCacheBase(NodeCrypto.randomUUID(), fileCache) : base!;
-        const contents = makeScanCacheWriter()(changes ?? fileCache, {
+        const contents = makeScanCacheWriter()(changes?.files ?? fileCache, {
+          order: changes?.order,
           baseId: snapshot.id,
           sources: Object.fromEntries(sourceCache),
           coveredSince: Object.fromEntries(coveredSince),
@@ -1856,6 +1885,7 @@ export const make = Effect.gen(function* () {
     input: UsageSummaryInput,
     settings: ServerSettingsValue,
     provisional: boolean,
+    spanBucketMs?: number,
   ) {
     if (input.sinceDay > input.untilDay) {
       return yield* new UsageReadError({
@@ -1879,7 +1909,7 @@ export const make = Effect.gen(function* () {
       const sinceTimeMs = DateTime.toEpochMillis(sinceTime.value);
       const untilTimeMs = DateTime.toEpochMillis(untilTime.value);
       const durationMs = untilTimeMs - sinceTimeMs;
-      if (durationMs <= 0 || durationMs > MAX_HOURLY_WINDOW_MS) {
+      if (durationMs <= 0 || (spanBucketMs === undefined && durationMs > MAX_HOURLY_WINDOW_MS)) {
         return yield* new UsageReadError({
           reason: "invalidWindow",
           detail: "Hourly usage window must be greater than zero and at most 24 hours",
@@ -2219,6 +2249,7 @@ export const make = Effect.gen(function* () {
       untilDay: input.untilDay,
       resolution: input.resolution ?? "day",
       ...hourlyWindow,
+      ...(spanBucketMs === undefined ? {} : { hourBucketMs: spanBucketMs }),
       rates: scanRates,
       priceOverrides,
       modelAliases,
@@ -2555,6 +2586,8 @@ export const make = Effect.gen(function* () {
       sinceDay: input.sinceDay,
       untilDay: input.untilDay,
       buckets: aggregated.buckets,
+      projects: aggregated.projects,
+      sessions: aggregated.sessions,
       sources,
       pricing: summaryPricing,
       scanDurationMs: Math.max(0, finishedAtMs - startedAtMs),
@@ -2668,7 +2701,191 @@ export const make = Effect.gen(function* () {
     return summary;
   });
 
-  return { readSummary, refreshRates, awaitPersisted } as const;
+  /**
+   * Opens only the transcript files `matches` picks, aggregating the records `keep` accepts.
+   * A `readSummary` walks every transcript in the window, which is seconds cold.
+   */
+  const aggregateSessionFiles = Effect.fn("UsageService.aggregateSessionFiles")(function* (
+    matches: (filePath: string) => boolean,
+    keep: (record: UsageRecord, filePath: string) => string | null,
+  ) {
+    const settings = yield* readSettings;
+    yield* ensureScanCacheLoaded;
+    const nowMs = yield* Clock.currentTimeMillis;
+    const retentionCutoffMs =
+      settings.usageHistoryRetentionDays === "unlimited"
+        ? 0
+        : Math.max(0, nowMs - settings.usageHistoryRetentionDays * 24 * 60 * 60 * 1000);
+    const [, { dirs }] = yield* Effect.all(
+      [
+        ensureRates(false),
+        resolveTranscriptDirs(settings, retentionCutoffMs, false).pipe(
+          Effect.provideContext(readerContext),
+        ),
+      ],
+      { concurrency: 2 },
+    );
+
+    const aggregator = new UsageAggregator({
+      timeZone: "UTC",
+      sinceDay: "0000-01-01",
+      untilDay: "9999-12-31",
+      rates,
+      priceOverrides: createOverrideRateTable(settings.usagePriceOverrides),
+      modelAliases: resolveModelAliases(settings.usageModelAliases),
+      rateModel: (kind, model) => providerRateModels.get(kind)?.(model),
+    });
+
+    for (const { provider, format, dir, fileName } of dirs) {
+      const exists = yield* fileSystem
+        .exists(dir)
+        .pipe(Effect.catchCause(() => Effect.succeed(false)));
+      if (!exists) continue;
+
+      const { files } = yield* Effect.promise(() =>
+        listTranscriptFiles([dir], 0, fileName === undefined ? undefined : { fileName }),
+      );
+      const coldReadOwner = { token: {}, paths: [] as string[] };
+      for (const file of files) {
+        if (!matches(file.path)) continue;
+        const { records, update } = yield* readFileRecords(
+          file.path,
+          file.size,
+          file.mtimeMs,
+          provider,
+          format,
+          coldReadOwner,
+        ).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              for (const filePath of coldReadOwner.paths) {
+                if (coldReads.get(filePath)?.owner === coldReadOwner.token) {
+                  coldReads.delete(filePath);
+                }
+              }
+              coldReadOwner.paths.length = 0;
+            }),
+          ),
+        );
+        if (update !== undefined) {
+          const current = fileCache.get(file.path);
+          if (
+            current === update.replaces ||
+            current === undefined ||
+            isLaterRead(update.entry, current)
+          ) {
+            setFileCache(file.path, {
+              ...update.entry,
+              records: correctedBatch(update.entry.records),
+              tailRecords: correctedBatch(update.entry.tailRecords),
+            });
+            cacheDirty = true;
+          }
+        }
+        for (const raw of records) {
+          const record = correctedRecord(raw);
+          const sourcePath = keep(record, file.path);
+          if (sourcePath !== null) aggregator.add(record, sourcePath);
+        }
+      }
+    }
+
+    if (cacheDirty) yield* schedulePersist;
+    return aggregator.finish();
+  });
+
+  /** Prices one session for the readout inside a thread. */
+  const readSessionCost = Effect.fn("UsageService.readSessionCost")(function* (sessionId: string) {
+    if (sessionId.length === 0) return null;
+    // Claude names the file for the session (subagents: `<session>/subagents/agent-*.jsonl`);
+    // Codex embeds the id in a `rollout-<timestamp>-<id>.jsonl` name. A forked Codex rollout
+    // carries its ancestors' records too; only this session's records count towards its cost.
+    const subagentDir = `${path.sep}${sessionId}${path.sep}subagents${path.sep}`;
+    const result = yield* aggregateSessionFiles(
+      (filePath) => path.basename(filePath).includes(sessionId) || filePath.includes(subagentDir),
+      (record) => (record.sessionId === sessionId ? "" : null),
+    );
+    const session = result.sessions.find((row) => row.sessionId === sessionId);
+    if (session === undefined) return null;
+    return {
+      sessionId,
+      totals: session.totals,
+      costUsd: session.costUsd,
+      costSource: session.costSource,
+      records: session.records,
+    } satisfies ThreadUsageCost;
+  });
+
+  /**
+   * Prices the records a turn's sessions wrote between its start and end, plus everything the
+   * thread's sessions wrote up to its end. Claude keeps a session's subagent transcripts in
+   * `<session>/subagents/`, under the parent's session id.
+   */
+  const readTurnUsage = Effect.fn("UsageService.readTurnUsage")(function* (turn: {
+    readonly sessionIds: ReadonlyArray<string>;
+    readonly threadSessionIds: ReadonlyArray<string>;
+    readonly sinceMs: number;
+    readonly untilMs: number;
+  }) {
+    const sessionIds = new Set(turn.sessionIds.filter((id) => id.length > 0));
+    if (sessionIds.size === 0) return null;
+    const threadSessionIds = new Set([
+      ...sessionIds,
+      ...turn.threadSessionIds.filter((id) => id.length > 0),
+    ]);
+    const result = yield* aggregateSessionFiles(
+      (filePath) => [...threadSessionIds].some((id) => filePath.includes(id)),
+      (record, filePath) => {
+        if (!threadSessionIds.has(record.sessionId) || record.timestampMs > turn.untilMs) {
+          return null;
+        }
+        if (!sessionIds.has(record.sessionId) || record.timestampMs < turn.sinceMs) {
+          return EARLIER_TURNS_SOURCE;
+        }
+        return filePath.includes(`${path.sep}subagents${path.sep}`) ? "subagents" : "";
+      },
+    );
+    const summary = summarizeTurnBuckets(
+      result.buckets.filter((bucket) => bucket.sourcePath !== EARLIER_TURNS_SOURCE),
+    );
+    if (summary === null) return null;
+    const threadCostUsd = result.buckets.reduce((sum, bucket) => sum + bucket.costUsd, 0);
+    return { ...summary, threadCostUsd };
+  });
+
+  const readSpan = Effect.fn("UsageService.readSpan")(function* (span: {
+    readonly sinceTimeMs: number;
+    readonly untilTimeMs: number;
+    readonly bucketMs: number;
+  }) {
+    const sinceTime = DateTime.formatIso(DateTime.makeUnsafe(span.sinceTimeMs));
+    const untilTime = DateTime.formatIso(DateTime.makeUnsafe(span.untilTimeMs));
+    const { summary } = yield* scanSummary(
+      {
+        timeZone: "UTC",
+        sinceDay: UsageDay.make(sinceTime.slice(0, 10)),
+        untilDay: UsageDay.make(untilTime.slice(0, 10)),
+        resolution: "hour",
+        sinceTime,
+        untilTime,
+        maxStaleMs: 60_000,
+      },
+      yield* readSettings,
+      false,
+      span.bucketMs,
+    );
+    if (cacheDirty) yield* schedulePersist;
+    return summary.buckets;
+  });
+
+  return {
+    readSummary,
+    readSessionCost,
+    readTurnUsage,
+    readSpan,
+    refreshRates,
+    awaitPersisted,
+  } as const;
 });
 
 const encodeRevisionPayload = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));

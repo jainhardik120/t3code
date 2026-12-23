@@ -14,6 +14,7 @@ import { useGT, useMessages } from "gt-react";
 import { FolderIcon } from "lucide-react";
 
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../../contextMenuSource";
+import { fileServerHref } from "../../fileServerLink";
 import { readLocalApi } from "../../localApi";
 import { cn } from "../../lib/utils";
 import { shouldOpenMarkdownFileLinkInEditor } from "../../markdown-links";
@@ -42,7 +43,6 @@ interface MarkdownFileLinkProps {
   isAppBundle?: boolean;
   workspaceRelativePath: string | null;
   panelPath: string | null;
-  line?: number | undefined;
   label: string;
   /** Whether read aloud says this chip's file, rather than passing over it. */
   spoken: boolean;
@@ -50,7 +50,7 @@ interface MarkdownFileLinkProps {
   theme: "light" | "dark";
   threadRef?: ScopedThreadRef | undefined;
   onOpen?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
-  onOpenInPanel: (panelPath: string, line: number | undefined) => void;
+  onOpenInPanel: (panelPath: string, isDirectory: boolean) => void;
   /** Opens the file in the thread's diff, or null when no turn changed it. */
   resolveOpenInDiff?: (() => (() => void) | null) | undefined;
   resolveDragPath: () => Promise<string>;
@@ -75,7 +75,6 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   isAppBundle = false,
   workspaceRelativePath,
   panelPath,
-  line,
   label,
   spoken,
   copyMarkdown,
@@ -138,7 +137,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
 
   const handleOpenInFilePreview = () => {
     if (threadRef && panelPath) {
-      onOpenInPanel(panelPath, line);
+      onOpenInPanel(panelPath, isDirectory);
       return;
     }
     if (onOpenMedia) {
@@ -281,6 +280,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
                 { id: "download", label: gt({ context: "verb, saves a file" })`Download` },
               ] as const)
             : []),
+          ...(fileHref ? ([{ id: "open-in-new-tab", label: gt`Open in new tab` }] as const) : []),
           ...copyItems.map(({ id, label }) => ({ id, label })),
         ] as const,
         position,
@@ -305,6 +305,10 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       }
       if (clicked === "reveal") {
         handleRevealInFileManager();
+        return;
+      }
+      if (clicked === "open-in-new-tab" && fileHref) {
+        window.open(fileHref, "_blank", "noopener,noreferrer");
         return;
       }
       if (clicked === "download") {
@@ -356,10 +360,17 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     canOpenInPanel,
   });
   const chipKind = documentChipKindForFileName(iconPath) ?? "mention";
+  // Same-origin file-server URL (self-hosted `filed`), null in desktop builds.
+  const fileHref = fileServerHref(targetPath);
+  const fileLinkProps = fileHref ? { target: "_blank", rel: "noopener noreferrer" } : {};
   const handlePrimaryClick = (event: ReactMouseEvent<HTMLElement>) => {
+    const openInEditor = onOpen !== undefined && shouldOpenMarkdownFileLinkInEditor(event);
+    const modified = event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
+    // A modified click on a file-server link opens it in a new tab like any link.
+    if (fileHref && modified && !openInEditor) return;
     event.preventDefault();
     event.stopPropagation();
-    if (onOpen && shouldOpenMarkdownFileLinkInEditor(event)) {
+    if (openInEditor) {
       handleOpenInEditor();
       return;
     }
@@ -371,7 +382,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   };
   const preventMiddleClick = (event: ReactMouseEvent<HTMLElement>) => {
     // Middle-clicking an <a> skips onClick and would open href as a broken app route.
-    if (event.button === 1) event.preventDefault();
+    if (event.button === 1 && !fileHref) event.preventDefault();
   };
 
   const tooltipContent = (
@@ -387,7 +398,9 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       {...nativeDrag}
       kind={chipKind}
       dir="ltr"
-      render={<a href={href} />}
+      // A real file-server URL keeps the status bar honest and makes
+      // middle-click and cmd-click work the way they look like they should.
+      render={<a href={fileHref ?? href} {...fileLinkProps} />}
       className={MARKDOWN_FILE_LINK_CLASS_NAME}
       data-markdown-copy={copyMarkdown}
       data-spoken-file={spoken ? "" : undefined}
@@ -411,13 +424,18 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       {...nativeDrag}
       kind={chipKind}
       dir="ltr"
-      render={<button type="button" />}
-      aria-label={gt`File options for ${{ label }}`}
-      aria-haspopup="menu"
+      // Nothing in-app can show the file here, so follow the file server when it can.
+      render={fileHref ? <a href={fileHref} {...fileLinkProps} /> : <button type="button" />}
+      {...(fileHref
+        ? {}
+        : {
+            "aria-label": gt`File options for ${{ label }}`,
+            "aria-haspopup": "menu" as const,
+            onClick: handleContextMenu,
+          })}
       className={cn(MARKDOWN_FILE_LINK_CLASS_NAME, "select-text")}
       data-markdown-copy={copyMarkdown}
       data-spoken-file={spoken ? "" : undefined}
-      onClick={handleContextMenu}
       onContextMenu={handleContextMenu}
       onKeyDown={openContextMenuFromKeyboard}
     >
@@ -439,7 +457,8 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       // Draggable links stop Chromium's triple-click line selection unless text stays selectable.
       <a
         {...nativeDrag}
-        href={href}
+        href={fileHref ?? href}
+        {...fileLinkProps}
         className="select-text"
         aria-haspopup={hasPrimaryAction ? undefined : "menu"}
         data-markdown-copy={copyMarkdown}
@@ -473,7 +492,6 @@ function areMarkdownFileLinkPropsEqual(
     previous.environmentId === next.environmentId &&
     previous.workspaceRelativePath === next.workspaceRelativePath &&
     previous.panelPath === next.panelPath &&
-    previous.line === next.line &&
     previous.label === next.label &&
     previous.spoken === next.spoken &&
     previous.copyMarkdown === next.copyMarkdown &&

@@ -144,6 +144,9 @@ export interface Preferences {
   readonly pullRequestActivityVisibility?: PullRequestActivityVisibility;
   readonly pullRequestMergeMethod?: PullRequestMergeMethod;
   readonly liveActivitiesEnabled?: boolean;
+  /** Android. Unset means on: the app stays connected while it is off screen. */
+  readonly backgroundSyncEnabled?: boolean;
+  readonly backgroundSyncBatteryAsked?: boolean;
   /** Push only approvals, questions and failures; finished turns stay quiet. */
   readonly notificationsOnlyWhenNeeded?: boolean;
   readonly themeId?: MobileThemeId;
@@ -196,7 +199,7 @@ export interface Preferences {
   readonly sidebarThreadGroupTint?: boolean;
   readonly workingShelfEnabled?: boolean;
   readonly boringSidebarEnabled?: boolean;
-  /** Set once the Labs page's unstable-features warning is accepted. */
+  /** Set once the Labs page's experimental-features notice is dismissed. */
   readonly labsWarningAccepted?: boolean;
   /** The kind of question the Workflows tab's Needs you list was last narrowed to. */
   readonly workflowQuestionKind?: string;
@@ -274,6 +277,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     pullRequestActivityVisibility?: PullRequestActivityVisibility;
     pullRequestMergeMethod?: PullRequestMergeMethod;
     liveActivitiesEnabled?: boolean;
+    backgroundSyncEnabled?: boolean;
+    backgroundSyncBatteryAsked?: boolean;
     notificationsOnlyWhenNeeded?: boolean;
     themeId?: MobileThemeId;
     lightThemeId?: MobileThemeId;
@@ -369,6 +374,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
 
   if (typeof parsed.liveActivitiesEnabled === "boolean") {
     preferences.liveActivitiesEnabled = parsed.liveActivitiesEnabled;
+  }
+  if (typeof parsed.backgroundSyncEnabled === "boolean") {
+    preferences.backgroundSyncEnabled = parsed.backgroundSyncEnabled;
+  }
+  if (typeof parsed.backgroundSyncBatteryAsked === "boolean") {
+    preferences.backgroundSyncBatteryAsked = parsed.backgroundSyncBatteryAsked;
   }
   if (typeof parsed.notificationsOnlyWhenNeeded === "boolean") {
     preferences.notificationsOnlyWhenNeeded = parsed.notificationsOnlyWhenNeeded;
@@ -597,6 +608,10 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
   const secureStorage = yield* MobileSecureStorage.MobileSecureStorage;
   const lock = yield* Semaphore.make(1);
   const lastUpdatedAt = yield* Ref.make(0);
+  // Last committed preferences, kept only after a clean read (a valid SQLite row, or no row and
+  // no legacy key, with no fallback) or a SQLite write on top of one. Only this store writes
+  // these keys.
+  let clean: Preferences | null = null;
 
   const parsePayload = (raw: string | null): Preferences | null => {
     if (raw === null || !raw.trim()) return null;
@@ -660,6 +675,7 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
   const saveJson = Effect.fn("MobilePreferencesStore.saveJson")(function* (
     payload: string,
     updatedAt?: number,
+    fallbackAbsent = false,
   ) {
     const timestamp = updatedAt ?? (yield* nextUpdatedAt);
     yield* Ref.update(lastUpdatedAt, (last) => Math.max(last, timestamp));
@@ -670,8 +686,9 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       );
       const fallback = yield* encode(PREFERENCES_FALLBACK_KEY, { payload, updatedAt: timestamp });
       yield* secureStorage.setItem(PREFERENCES_FALLBACK_KEY, fallback);
-      return;
+      return false;
     }
+    if (fallbackAbsent) return true;
     yield* secureStorage
       .removeItem(PREFERENCES_FALLBACK_KEY)
       .pipe(
@@ -681,9 +698,10 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
           ),
         ),
       );
+    return true;
   });
 
-  const loadUnlocked = Effect.gen(function* () {
+  const readUnlocked = Effect.gen(function* () {
     const databaseResult = yield* Effect.result(database.loadPreferencesJson);
     const databaseAvailable = databaseResult._tag === "Success";
     const storedJson = databaseAvailable
@@ -737,8 +755,10 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       }
     }
 
+    let legacyAbsent = false;
     if (parsed === null) {
       const legacyJson = yield* secureStorage.getItem(PREFERENCES_KEY);
+      legacyAbsent = legacyJson === null;
       const legacyPreferences = parsePayload(legacyJson);
       parsed = legacyPreferences;
       if (legacyJson !== null && legacyPreferences !== null && databaseAvailable) {
@@ -755,8 +775,18 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
       }
     }
 
-    return parsed === null ? {} : sanitizePreferences(parsed);
+    const preferences = parsed === null ? {} : sanitizePreferences(parsed);
+    const fallbackAbsent = fallbackResult._tag === "Success" && fallbackJson === null;
+    const freshInstall = databaseAvailable && Option.isNone(storedJson) && legacyAbsent;
+    if (fallbackAbsent && (freshInstall || (parsed !== null && parsed === storedPreferences))) {
+      clean = preferences;
+    }
+    return preferences;
   });
+
+  const loadUnlocked = Effect.suspend(() =>
+    clean === null ? readUnlocked : Effect.succeed(clean),
+  );
 
   const load = lock
     .withPermits(1)(loadUnlocked)
@@ -768,13 +798,19 @@ const make = Effect.fn("MobilePreferencesStore.make")(function* () {
         .withPermits(1)(
           Effect.gen(function* () {
             const current = yield* loadUnlocked;
+            const wasClean = clean !== null;
             const patch = yield* Effect.try({
               try: () => transform(current),
               catch: (cause) => new MobilePreferencesSaveError({ cause }),
             });
             const next: Preferences = { ...current, ...patch };
             const payload = yield* encode(PREFERENCES_KEY, next);
-            yield* saveJson(payload);
+            clean = null;
+            const savedToDatabase = yield* saveJson(payload, undefined, wasClean);
+            if (wasClean && savedToDatabase) {
+              const stored = parsePayload(payload);
+              clean = stored === null ? null : sanitizePreferences(stored);
+            }
             return next;
           }),
         )

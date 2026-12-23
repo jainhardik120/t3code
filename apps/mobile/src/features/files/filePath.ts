@@ -3,6 +3,7 @@ import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
 import {
   joinPath,
   resolveMarkdownLinkPath,
+  containerOutputPath,
   resolvePathLinkTarget,
 } from "@t3tools/shared/fileLinks";
 import {
@@ -69,7 +70,7 @@ export function resolveFileLinkPath(
     const expanded = resolvePathLinkTarget(targetPath, workspaceRoot, homeDirectory);
     return isAbsolutePath(expanded) ? expanded : null;
   }
-  if (isAbsolutePath(targetPath)) return targetPath;
+  if (isAbsolutePath(targetPath)) return containerOutputPath(targetPath, workspaceRoot);
   const relativePath = normalizeRelativePath(targetPath);
   if (relativePath !== null || !workspaceRoot || !targetPath.split(/[\\/]/).includes("..")) {
     return relativePath;

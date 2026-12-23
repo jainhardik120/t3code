@@ -11,6 +11,7 @@ import { cn } from "../../lib/utils";
 import { observeResize } from "../../lib/observeResize";
 import { useTheme } from "../../hooks/useTheme";
 import { serverEnvironment } from "../../state/server";
+import { useHomePathDisplay } from "../../hooks/useHomePathDisplay";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import type { TurnItemSource } from "./timelineRowContext";
@@ -52,6 +53,7 @@ export function CommandOutputPanel(props: {
   const [height, setHeight] = useState<number>();
   const scrollRef = useRef<HTMLDivElement>(null);
   const followRef = useRef(true);
+  const homePathDisplay = useHomePathDisplay();
   const text = data?.output.text ?? "";
   const { resolvedTheme } = useTheme();
 
@@ -85,7 +87,7 @@ export function CommandOutputPanel(props: {
     );
   }
   // Parse after all hooks to preserve the text/theme compiler cache.
-  const spans = terminalOutputSpans(text, TERMINAL_PALETTES[resolvedTheme]);
+  const spans = terminalOutputSpans(homePathDisplay(text), TERMINAL_PALETTES[resolvedTheme]);
   return (
     <>
       <div

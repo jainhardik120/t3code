@@ -56,6 +56,9 @@ import {
 import { installAgentThreadRowLayout } from "./features/threads/agentThreadRowLayout";
 import { RootStack, rootPathnameFromState, workspaceLocationFromState } from "./Stack";
 import { I18nProvider } from "./i18n/I18nProvider";
+import { makeBackgroundQuietRegistry } from "./state/background-quiet-registry";
+import { installBackgroundSync } from "./connection/background-sync";
+import { subscribeAppActive } from "./lib/appState";
 import { appAtomRegistry } from "./state/atom-registry";
 import {
   moveComposerDraftContent,
@@ -107,6 +110,7 @@ import {
 } from "./lib/launch-splash";
 import { useMobileNavigationTheme } from "./lib/useMobileNavigationTheme";
 import { installUiRuntimeMemoryWarningGc } from "./lib/useUiRuntimeMemoryWarningGc";
+import { ServerWidgetsCoordinator } from "./widgets/ServerWidgetsCoordinator";
 import { SubscriptionUsageCoordinator } from "./widgets/SubscriptionUsageCoordinator";
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator";
 import { installSubscriptionUsageRefresh } from "./widgets/useSubscriptionUsage";
@@ -266,6 +270,12 @@ function installForegroundReturns(): () => void {
   return () => subscription.remove();
 }
 
+// Off screen, background sync keeps data arriving that nothing needs to draw yet.
+const uiAtoms = makeBackgroundQuietRegistry(
+  appAtomRegistry,
+  () => Platform.OS === "android" && AppState.currentState === "background",
+);
+
 const appServiceDisposers = [
   installUiRuntimeMemoryWarningGc(),
   installForegroundReturns(),
@@ -289,6 +299,8 @@ const appServiceDisposers = [
   installSubscriptionUsageRefresh(),
   installPermissionUpdateNotice(),
   installThreadOutboxDelivery(),
+  installBackgroundSync(),
+  subscribeAppActive(uiAtoms.flush),
   installIdleThreadPages(),
   installComposerAttachmentUploads(),
   startIncomingShareInbox(),
@@ -400,7 +412,7 @@ function QuickActionsLanguage() {
 
 export default function App() {
   return (
-    <RegistryContext.Provider value={appAtomRegistry}>
+    <RegistryContext.Provider value={uiAtoms.registry}>
       <CloudAuthProvider>
         <AppearancePreferencesProvider>
           <I18nProvider>
@@ -429,6 +441,7 @@ function AppContent() {
       {hasCloudPublicConfig() ? <ConnectLaunch /> : <SplashScreenCoordinator />}
       <QuickActionsLanguage />
       <SubscriptionUsageCoordinator />
+      <ServerWidgetsCoordinator />
       <ConnectDeviceApprovalCoordinator />
       <GestureHandlerRootView
         className="flex-1"

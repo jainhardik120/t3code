@@ -21,10 +21,12 @@ import java.security.MessageDigest
 
 class AgentMessagingService : ExpoFirebaseMessagingService() {
   override fun onMessageReceived(remoteMessage: RemoteMessage) {
-    if (remoteMessage.data["t3_kind"] == "agent_activity") {
-      AgentNotifications.receive(this, remoteMessage.data)
-    } else {
-      super.onMessageReceived(remoteMessage)
+    when (remoteMessage.data["t3_kind"]) {
+      "agent_activity" -> AgentNotifications.receive(this, remoteMessage.data)
+      // Self-hosted servers send this; the t3-server-widgets module receives the broadcast.
+      "widget_refresh" ->
+        sendBroadcast(Intent("expo.modules.t3serverwidgets.REFRESH").setPackage(packageName))
+      else -> super.onMessageReceived(remoteMessage)
     }
   }
 }

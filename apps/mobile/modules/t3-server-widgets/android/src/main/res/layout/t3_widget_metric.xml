@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:layout_width="match_parent"
+  android:layout_height="0dp"
+  android:layout_weight="1"
+  android:gravity="center_vertical"
+  android:orientation="vertical">
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="horizontal">
+    <TextView
+      android:id="@+id/t3_widget_metric_label"
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_weight="1"
+      android:maxLines="1"
+      android:textColor="@color/t3_widget_text_secondary"
+      android:textSize="12sp" />
+    <TextView
+      android:id="@+id/t3_widget_metric_value"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:maxLines="1"
+      android:textColor="@color/t3_widget_text"
+      android:textSize="12sp" />
+  </LinearLayout>
+  <FrameLayout
+    android:layout_width="match_parent"
+    android:layout_height="6dp"
+    android:layout_marginTop="2dp">
+    <ProgressBar
+      android:id="@+id/t3_widget_bar_low"
+      style="?android:attr/progressBarStyleHorizontal"
+      android:layout_width="match_parent"
+      android:layout_height="6dp"
+      android:progressDrawable="@drawable/t3_widget_bar_low"
+      android:visibility="gone" />
+    <ProgressBar
+      android:id="@+id/t3_widget_bar_medium"
+      style="?android:attr/progressBarStyleHorizontal"
+      android:layout_width="match_parent"
+      android:layout_height="6dp"
+      android:progressDrawable="@drawable/t3_widget_bar_medium"
+      android:visibility="gone" />
+    <ProgressBar
+      android:id="@+id/t3_widget_bar_high"
+      style="?android:attr/progressBarStyleHorizontal"
+      android:layout_width="match_parent"
+      android:layout_height="6dp"
+      android:progressDrawable="@drawable/t3_widget_bar_high"
+      android:visibility="gone" />
+  </FrameLayout>
+</LinearLayout>

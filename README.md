@@ -92,6 +92,7 @@ We wanted something performant, remote-ready, and truly open. If we ever go the 
 - [Permission modes](./docs/user/permission-modes.md)
 - [Source control](./docs/user/source-control.md)
 - [Connect outside agents over MCP](./docs/user/outside-agents.md)
+- [Push notifications (self-hosted Android)](./docs/user/push-notifications.md)
 - [FAQ](./docs/user/faq.md)
 
 [All docs](./docs/README.md) has the full list.

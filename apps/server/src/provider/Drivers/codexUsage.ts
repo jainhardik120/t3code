@@ -139,6 +139,9 @@ export const CodexScanState = Schema.Struct({
   model: Schema.mutableKey(Schema.String),
   speed: Schema.mutableKey(CodexSpeed),
   sessionId: Schema.mutableKey(Schema.String),
+  // Declared once on session_meta and carried across the rollout. Optional so
+  // scan states cached before this field existed stay valid.
+  projectPath: Schema.mutableKey(Schema.optionalKey(Schema.String)),
   lastUsageSignature: Schema.mutableKey(Schema.NullOr(Schema.String)),
   lastCumulativeUsage: Schema.mutableKey(Schema.NullOr(CodexTokenUsage)),
   // Optional so scan states cached before these fields existed stay valid.
@@ -234,6 +237,7 @@ function parseCodexRecord(parsed: unknown, state: CodexScanState): readonly Usag
     state.sawSessionMeta = true;
     const id = payloadRecord["id"] ?? payloadRecord["session_id"];
     if (typeof id === "string") state.sessionId = id;
+    if (typeof payloadRecord["cwd"] === "string") state.projectPath = payloadRecord["cwd"];
     if (typeof payloadRecord["model_provider"] === "string") {
       state.modelProvider = payloadRecord["model_provider"];
     }
@@ -470,6 +474,7 @@ function codexRequestRecord(
     timestampMs,
     model,
     sessionId: state.sessionId,
+    ...(state.projectPath === undefined ? {} : { projectPath: state.projectPath }),
     totals,
     reportedCostUsd: null,
     speed,
@@ -498,6 +503,7 @@ export const codexUsageFormat: TranscriptUsageFormat<CodexScanState> = {
       type: true,
       id: true,
       session_id: true,
+      cwd: true,
       model_provider: true,
       turn_id: true,
       response_id: true,

@@ -85,6 +85,7 @@ export function useComposerMenuItems({
   sideChatAvailable,
   sideChatDisabledReason,
   freshSessionAvailable,
+  containerAgentsAvailable,
   forkAvailable,
   secretAvailable,
   compactSlashCommandAvailable,
@@ -108,6 +109,7 @@ export function useComposerMenuItems({
   readonly sideChatAvailable: boolean;
   readonly sideChatDisabledReason: string | null;
   readonly freshSessionAvailable: boolean;
+  readonly containerAgentsAvailable: boolean;
   readonly forkAvailable: boolean;
   readonly secretAvailable: boolean;
   readonly compactSlashCommandAvailable: boolean;
@@ -290,6 +292,17 @@ export function useComposerMenuItems({
           label: "/model",
           description: messages(MODEL_COMMAND_DESCRIPTION),
         },
+        ...(containerAgentsAvailable
+          ? ([
+              {
+                id: "slash:subagent",
+                type: "slash-command",
+                command: "subagent",
+                label: "/subagent",
+                description: gt`Start this thread as an agent in its own container`,
+              },
+            ] as const)
+          : []),
         ...(secretAvailable
           ? ([
               {

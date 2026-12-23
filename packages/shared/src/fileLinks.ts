@@ -122,6 +122,18 @@ function inferHomeFromCwd(cwd: string): string | undefined {
   return undefined;
 }
 
+const CONTAINER_AGENT_WORKSPACE = /\/container-agents\/[0-9a-f]{12}\/out$/;
+
+/**
+ * A container agent names its output folder `/out`, which on the machine is the thread's
+ * workspace. Every other path is returned as it is.
+ */
+export function containerOutputPath(path: string, cwd: string | null | undefined): string {
+  return cwd && path.startsWith("/out/") && CONTAINER_AGENT_WORKSPACE.test(cwd)
+    ? `${cwd}${path.slice("/out".length)}`
+    : path;
+}
+
 /**
  * `~/rest` under the host's `homeDirectory`, or else under the home folder `cwd` sits in, which
  * only a home one level below `/home` or `/Users` names. Undefined when neither gives a home.

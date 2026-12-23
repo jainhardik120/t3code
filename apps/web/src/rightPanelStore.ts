@@ -17,6 +17,7 @@ import {
   type LinkedThreadSurface,
 } from "./linkedThreadSurface";
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
+import { randomUUID } from "./lib/utils";
 import type { ChatFileAttachment } from "./types";
 
 const RIGHT_PANEL_KINDS = [
@@ -33,6 +34,7 @@ const RIGHT_PANEL_KINDS = [
   "thread",
   "linked-thread",
   "workflow-run",
+  "port",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -76,6 +78,8 @@ export type RightPanelSurface =
       attachment?: ChatFileAttachment;
       /** Deepest workspace path retained for navigating back down after moving up. */
       folderTrail?: string;
+      /** Host folder whose tree stays beside a host file opened from it. */
+      explorerRoot?: string;
     }
   | {
       id: `pull-request:${string}`;
@@ -93,6 +97,8 @@ export type RightPanelSurface =
     }
   | { id: "pull-requests"; kind: "pull-requests" }
   | { id: "subagents"; kind: "subagents" }
+  /** A forwarded localhost page; `url` is its last localhost address, so a reopened tab resumes. */
+  | { id: `port:${string}`; kind: "port"; url: string | null }
   /**
    * An issue opened in the issues list's shared panel, or beside a thread. Like `pull-request`,
    * the reference lives in the id so several issues can stay open as peer tabs.
@@ -213,7 +219,14 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "linked-thread"
+      | "workflow-run"
+      | "port"
     >,
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
@@ -229,11 +242,15 @@ interface RightPanelStoreState {
   ) => void;
   renameDevice: (ref: ScopedThreadRef, surfaceId: string, title: string, fallback: string) => void;
   openBrowser: (ref: ScopedThreadRef, tabId: string | null) => void;
+  /** Opens a forwarded port page; a tab already showing `url` is reused. */
+  openPort: (ref: ScopedThreadRef, url: string | null) => void;
+  setPortUrl: (ref: ScopedThreadRef, surfaceId: string, url: string) => void;
   openFile: (
     ref: ScopedThreadRef,
     relativePath: string,
     line?: number,
     tabMode?: FileTabMode,
+    explorerRoot?: string,
   ) => void;
   keepFile: (ref: ScopedThreadRef, relativePath: string) => void;
   /** Drops the file's line reveal once the user dismisses it, only while it is still `revealRequestId`. */
@@ -350,6 +367,7 @@ const singletonSurface = (
     | "thread"
     | "linked-thread"
     | "workflow-run"
+    | "port"
   >,
 ): RightPanelSurface => {
   switch (kind) {
@@ -809,6 +827,14 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                       const { folderTrail: _invalid, ...rest } = surface;
                       surface = rest;
                     }
+                    if (
+                      surface.kind === "file" &&
+                      "explorerRoot" in surface &&
+                      typeof surface.explorerRoot !== "string"
+                    ) {
+                      const { explorerRoot: _invalid, ...rest } = surface;
+                      surface = rest;
+                    }
                     if (surface.kind === "file") {
                       const revealLine =
                         typeof surface.revealLine === "number" &&
@@ -873,6 +899,17 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                           ...rest,
                           ...(typeof environmentId === "string" ? { environmentId } : {}),
                         }),
+                      ];
+                    }
+                    if (surface.kind === "port") {
+                      if (typeof surface.id !== "string" || !surface.id.startsWith("port:"))
+                        return [];
+                      return [
+                        {
+                          id: surface.id,
+                          kind: "port",
+                          url: typeof surface.url === "string" ? surface.url : null,
+                        },
                       ];
                     }
                     if (surface.kind !== "terminal") return [surface];
@@ -1226,6 +1263,37 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return upsertSurface({ ...current, surfaces: withoutPlaceholder }, surface);
           }),
         ),
+      openPort: (ref, url) =>
+        set((state) =>
+          userAction(state, scopedThreadKey(ref), (current) => {
+            const existing =
+              url === null
+                ? undefined
+                : current.surfaces.find((entry) => entry.kind === "port" && entry.url === url);
+            return upsertSurface(
+              current,
+              existing ?? { id: `port:${randomUUID()}`, kind: "port", url },
+            );
+          }),
+        ),
+      setPortUrl: (ref, surfaceId, url) =>
+        set((state) =>
+          automaticUpdate(state, scopedThreadKey(rightPanelHostRef(ref)), (current) =>
+            current.surfaces.some(
+              (surface) =>
+                surface.id === surfaceId && surface.kind === "port" && surface.url !== url,
+            )
+              ? {
+                  ...current,
+                  surfaces: current.surfaces.map((surface) =>
+                    surface.id === surfaceId && surface.kind === "port"
+                      ? { ...surface, url }
+                      : surface,
+                  ),
+                }
+              : current,
+          ),
+        ),
       openPullRequest: (ref, target) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
@@ -1315,15 +1383,20 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
           }));
         }),
-      openFile: (ref, requestedPath, line, tabMode = "kept") =>
+      openFile: (ref, requestedPath, line, tabMode = "kept", explorerRoot) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
             if (requestedPath === ".") {
               return upsertSurface(current, singletonSurface("files"));
             }
             const relativePath = normalizeWorkspaceFilePath(requestedPath);
+            // The folder tab a host file was opened from becomes that file's tab, as the workspace explorer does.
+            const sourceFolderId = explorerRoot === undefined ? null : `file:${explorerRoot}`;
+            const sourceFolderIndex = current.surfaces
+              .filter((surface) => surface.kind !== "files")
+              .findIndex((surface) => surface.id === sourceFolderId);
             const withoutStandaloneExplorer = current.surfaces.filter(
-              (surface) => surface.kind !== "files",
+              (surface) => surface.kind !== "files" && surface.id !== sourceFolderId,
             );
             const surfaceId = `file:${relativePath}` as const;
             const existing = withoutStandaloneExplorer.find(
@@ -1331,12 +1404,16 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                 surface.id === surfaceId && surface.kind === "file",
             );
             const preview = tabMode === "preview" && (!existing || isPreviewFileSurface(existing));
-            const surface = fileSurface(
-              relativePath,
-              normalizeRevealLine(line),
-              ++lastFileRevealRequestId,
-              preview ? "preview" : "kept",
-            );
+            const root = explorerRoot ?? existing?.explorerRoot;
+            const surface = {
+              ...fileSurface(
+                relativePath,
+                normalizeRevealLine(line),
+                ++lastFileRevealRequestId,
+                preview ? "preview" : "kept",
+              ),
+              ...(root === undefined ? {} : { explorerRoot: root }),
+            };
             const previewIndex = preview
               ? withoutStandaloneExplorer.findIndex(isPreviewFileSurface)
               : -1;
@@ -1348,11 +1425,13 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                 ? withoutStandaloneExplorer.map((entry) =>
                     entry.id === surface.id ? surface : entry,
                   )
-                : previewIndex < 0
-                  ? [...withoutStandaloneExplorer, surface]
-                  : withoutStandaloneExplorer.map((entry, index) =>
+                : previewIndex >= 0
+                  ? withoutStandaloneExplorer.map((entry, index) =>
                       index === previewIndex ? surface : entry,
-                    ),
+                    )
+                  : sourceFolderIndex >= 0
+                    ? withoutStandaloneExplorer.toSpliced(sourceFolderIndex, 0, surface)
+                    : [...withoutStandaloneExplorer, surface],
             };
           }),
         ),

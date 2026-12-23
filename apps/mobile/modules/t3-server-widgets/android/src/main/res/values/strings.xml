@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="t3_widget_server_name">Server status</string>
+  <string name="t3_widget_server_description">CPU, memory, swap and disk on your T3 Code server</string>
+  <string name="t3_widget_threads_name">Active threads</string>
+  <string name="t3_widget_threads_description">Threads that are running, waiting for you, or still warm</string>
+  <string name="t3_widget_connect">Open T3 Code to connect a server</string>
+  <string name="t3_widget_loading">Waiting for the server…</string>
+  <string name="t3_widget_no_threads">No agents running</string>
+  <string name="t3_widget_updating">Updating…</string>
+  <string name="t3_widget_signed_out">Sign in again</string>
+  <string name="t3_widget_unreachable">Can\'t reach server</string>
+  <string name="t3_widget_unreachable_since">Offline since %1$s</string>
+  <string name="t3_widget_more">+%1$d more</string>
+  <string name="t3_widget_refresh">Refresh</string>
+  <string name="t3_widget_cpu">CPU</string>
+  <string name="t3_widget_memory">Memory</string>
+  <string name="t3_widget_swap">Swap</string>
+  <string name="t3_widget_disk">Disk</string>
+  <string name="t3_widget_needs_you">Needs you</string>
+  <string name="t3_widget_working">Working</string>
+  <string name="t3_widget_background">Background task</string>
+  <string name="t3_widget_warm">Idle, process running</string>
+</resources>

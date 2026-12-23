@@ -65,6 +65,7 @@ import { UsageDailyChart } from "./UsageDailyChart";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
 import { useRefreshLimits } from "./UsageLimitsSection";
 import { UsageLimitsSection } from "./UsageLimitsPooled";
+import { refreshUsageWeeks, UsageWeeksSection } from "./UsageWeeksSection";
 import type { UsageChartMetric } from "./usageChartData";
 import {
   PROVIDER_LABEL,
@@ -73,11 +74,13 @@ import {
   useUsageMixColors,
 } from "./usageProviders";
 
-type UsageView = UsageChartMetric | "limits";
+type UsageView = UsageChartMetric | "limits" | "weeks";
 const VIEW_OPTIONS = [
   { value: "cost", label: msg({ context: "usage view tab" })`Cost` },
   { value: "tokens", label: msg({ context: "usage view tab" })`Tokens` },
   { value: "limits", label: msg({ context: "usage view tab, subscription limits" })`Limits` },
+  // oxlint-disable-next-line t3code/no-untranslated-copy -- self-hosted feature, English only
+  { value: "weeks", label: "Weekly" },
 ] as const satisfies readonly { value: UsageView; label: string | Msg }[];
 
 const WINDOW_OPTIONS = [
@@ -209,6 +212,7 @@ function UsageScreen(props: {
   const [refreshingUsage, setRefreshingUsage] = useState(false);
   const refreshingRef = useRef(false);
   const showingLimits = view === "limits";
+  const showingWeeks = view === "weeks";
   const metric: UsageChartMetric = view === "tokens" ? "tokens" : "cost";
   const progress = usageProgress(
     selectedEnvironments,
@@ -240,6 +244,12 @@ function UsageScreen(props: {
     void refresh(nextWindow).finally(() => {
       refreshingRef.current = false;
       setRefreshingUsage(false);
+    });
+  };
+
+  const refreshWeeks = () => {
+    void limits.refresh().finally(() => {
+      for (const { environmentId } of selectedEnvironments) refreshUsageWeeks(environmentId);
     });
   };
 
@@ -311,8 +321,14 @@ function UsageScreen(props: {
           refreshControl={
             showingLimits || canReadDiagnostics ? (
               <RefreshControl
-                refreshing={showingLimits ? limits.refreshing : refreshingUsage}
-                onRefresh={showingLimits ? () => void limits.refresh() : refreshWindow}
+                refreshing={showingLimits || showingWeeks ? limits.refreshing : refreshingUsage}
+                onRefresh={
+                  showingLimits
+                    ? () => void limits.refresh()
+                    : showingWeeks
+                      ? refreshWeeks
+                      : refreshWindow
+                }
               />
             ) : undefined
           }
@@ -320,7 +336,7 @@ function UsageScreen(props: {
           <View className="w-full gap-4 self-center" style={{ maxWidth: MAX_CONTENT_WIDTH }}>
             {wide ? (
               <View className="flex-row items-center gap-3">
-                {showingLimits ? (
+                {showingLimits || showingWeeks ? (
                   <View className="flex-1" />
                 ) : (
                   <SegmentedControl
@@ -349,7 +365,7 @@ function UsageScreen(props: {
               />
             )}
             <Animated.View
-              key={showingLimits ? "limits" : "usage"}
+              key={showingLimits ? "limits" : showingWeeks ? "weeks" : "usage"}
               entering={FadeIn.duration(160).reduceMotion(ReduceMotion.System)}
               className="gap-4"
             >
@@ -361,6 +377,12 @@ function UsageScreen(props: {
                   failedLabels={limits.failedLabels}
                   selectedEnvironmentIds={selectedEnvironmentIds}
                   wide={wide}
+                />
+              ) : showingWeeks && canReadDiagnostics ? (
+                <UsageWeeksSection
+                  environments={selectedEnvironments.filter(
+                    (environment) => environment.canReadDiagnostics,
+                  )}
                 />
               ) : (
                 <>

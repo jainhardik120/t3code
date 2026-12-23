@@ -17,6 +17,8 @@ interface MarkdownRendererOptions {
   readonly markdown: MarkdownParseOptions;
   readonly components: Partial<Components>;
   readonly urlTransform: MarkdownUrlTransform;
+  /** Changes a fresh tree before it is cached. */
+  readonly transform?: ((tree: Root) => void) | undefined;
 }
 
 // Elements are immutable, so a remount (a thread switch, a row scrolled back into view)
@@ -54,6 +56,7 @@ export function createMarkdownRenderer({
   markdown,
   components,
   urlTransform,
+  transform,
 }: MarkdownRendererOptions) {
   const keyPrefix = `${nextRendererId++}\u0000`;
 
@@ -87,6 +90,7 @@ export function createMarkdownRenderer({
     const tree = wordsHast(text, markdown);
     if (markdown.speechOffsets) addSpeechOffsets(tree, offset);
     prepare(tree);
+    transform?.(tree);
     return { key, tree };
   };
 

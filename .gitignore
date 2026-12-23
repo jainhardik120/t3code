@@ -46,8 +46,11 @@ node_modules/
 *.log
 .env*
 !.env.example
+.playwright-mcp/
 
 # pnpm content-addressable store; never belongs in the repo.
 .pnpm-store/
 
+# Firebase service account key; never commit
+service-account.json
 /packages/ssh/.ssh-launcher-test-*/

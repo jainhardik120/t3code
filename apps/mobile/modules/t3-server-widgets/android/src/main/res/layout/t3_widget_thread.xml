@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:id="@+id/t3_widget_thread"
+  android:layout_width="match_parent"
+  android:layout_height="46dp"
+  android:background="?android:attr/selectableItemBackground"
+  android:gravity="center_vertical"
+  android:orientation="horizontal">
+  <ImageView
+    android:id="@+id/t3_widget_dot"
+    android:layout_width="8dp"
+    android:layout_height="8dp"
+    android:layout_marginEnd="10dp"
+    android:importantForAccessibility="no" />
+  <LinearLayout
+    android:layout_width="0dp"
+    android:layout_height="wrap_content"
+    android:layout_weight="1"
+    android:orientation="vertical">
+    <TextView
+      android:id="@+id/t3_widget_thread_title"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:ellipsize="end"
+      android:maxLines="1"
+      android:textColor="@color/t3_widget_text"
+      android:textSize="14sp" />
+    <TextView
+      android:id="@+id/t3_widget_thread_detail"
+      android:layout_width="match_parent"
+      android:layout_height="wrap_content"
+      android:ellipsize="end"
+      android:maxLines="1"
+      android:textColor="@color/t3_widget_text_secondary"
+      android:textSize="12sp" />
+  </LinearLayout>
+  <LinearLayout
+    android:layout_width="wrap_content"
+    android:layout_height="wrap_content"
+    android:layout_marginStart="10dp"
+    android:gravity="end"
+    android:orientation="vertical">
+    <Chronometer
+      android:id="@+id/t3_widget_thread_time"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:maxLines="1"
+      android:textColor="@color/t3_widget_text"
+      android:textSize="13sp"
+      android:visibility="gone" />
+    <TextView
+      android:id="@+id/t3_widget_thread_usage"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:maxLines="1"
+      android:textColor="@color/t3_widget_text_secondary"
+      android:textSize="11sp" />
+  </LinearLayout>
+</LinearLayout>

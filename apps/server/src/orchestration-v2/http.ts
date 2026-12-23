@@ -1,4 +1,6 @@
 import {
+  AuthEnvironmentMaintainScope,
+  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   EnvironmentHttpApi,
   OrchestrationV2ThreadBoundedSnapshot,
@@ -7,6 +9,7 @@ import {
 import { dedupeHistoryPageBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -36,6 +39,8 @@ import {
   OLDER_THREAD_USER_TURN_LIMIT,
   type DeferredWorkMode,
 } from "./threadHistoryPaging.ts";
+import * as ProcessDiagnostics from "../diagnostics/ProcessDiagnostics.ts";
+import * as AgentActivity from "./AgentActivity.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import {
@@ -76,6 +81,9 @@ export const layer = HttpApiBuilder.group(
     const projectStore = yield* ProjectStore.ProjectStoreV2;
     const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
     const digest = yield* Digest.Digest;
+    // Optional so embedders and tests that serve orchestration HTTP need not run telemetry.
+    const agentActivity = yield* Effect.serviceOption(AgentActivity.AgentActivity);
+    const processDiagnostics = yield* Effect.serviceOption(ProcessDiagnostics.ProcessDiagnostics);
 
     const enrichProjectShells = Effect.fn("http.orchestration.enrichProjectShells")(
       (projects: ReadonlyArray<OrchestrationProjectShell>) =>
@@ -211,6 +219,56 @@ export const layer = HttpApiBuilder.group(
     );
 
     return handlers
+      .handle(
+        "activity",
+        Effect.fn("environment.orchestration.activity")(function* (args) {
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
+          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          if (Option.isNone(agentActivity)) {
+            return yield* failEnvironmentInternal(
+              "orchestration_snapshot_failed",
+              new Error("Agent activity is not available on this server."),
+            );
+          }
+          return yield* agentActivity.value.read.pipe(
+            Effect.catch((cause) =>
+              failEnvironmentInternal("orchestration_snapshot_failed", cause),
+            ),
+          );
+        }),
+      )
+      .handle(
+        "activityStopThread",
+        Effect.fn("environment.orchestration.activityStopThread")(function* (args) {
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
+          yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
+          return yield* threadManagement
+            .forceStopThread({ threadId: args.params.threadId })
+            .pipe(
+              Effect.catch((cause) =>
+                failEnvironmentInternal("orchestration_snapshot_failed", cause),
+              ),
+            );
+        }),
+      )
+      .handle(
+        "activitySignalProcess",
+        Effect.fn("environment.orchestration.activitySignalProcess")(function* (args) {
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
+          yield* requireEnvironmentScope(AuthEnvironmentMaintainScope);
+          if (Option.isSome(agentActivity)) {
+            const scoped = yield* agentActivity.value.signalScopedProcess(args.payload);
+            if (Option.isSome(scoped)) return scoped.value;
+          }
+          if (Option.isNone(processDiagnostics)) {
+            return yield* failEnvironmentInternal(
+              "orchestration_snapshot_failed",
+              new Error("Process diagnostics are not available on this server."),
+            );
+          }
+          return yield* processDiagnostics.value.signal(args.payload);
+        }),
+      )
       .handle(
         "shellSnapshot",
         Effect.fn("environment.orchestration.shellSnapshot")(function* (args) {

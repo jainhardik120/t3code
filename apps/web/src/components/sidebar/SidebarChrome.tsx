@@ -1,4 +1,16 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChartNoAxesColumnIcon,
+  EthernetPortIcon,
+  ServerIcon,
+  SettingsIcon,
+} from "lucide-react";
+
+import { useEnvironmentHostUsage } from "../../state/agentActivity";
+import { useThreadRouteRef } from "../../hooks/useThreadRouteTarget";
+import { useRightPanelStore } from "../../rightPanelStore";
+import { usePrimaryEnvironmentId } from "../../state/environments";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -237,6 +249,7 @@ function SidebarUtilityItem({
 
 const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const navigate = useNavigate();
+  const threadRouteRef = useThreadRouteRef();
   const navigateToMainApp = useNavigateToMainApp();
   const gt = useGT();
   const { isMobile, setOpenMobile } = useSidebarMobile();
@@ -273,6 +286,15 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
       setOpenMobile(false);
     }
     void navigate({ to: "/usage" });
+  };
+
+  const handlePortsClick = () => {
+    closeMobileSidebar();
+    if (threadRouteRef) {
+      useRightPanelStore.getState().openPort(threadRouteRef, null);
+      return;
+    }
+    void navigate({ to: "/ports" });
   };
 
   const handleBackClick = () => {
@@ -330,6 +352,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
               onClick={handleUsageClick}
             />
           ) : null}
+          <SidebarUtilityItem
+            icon={<EthernetPortIcon />}
+            label={gt`Ports`}
+            onClick={handlePortsClick}
+          />
         </>
       )}
       <SidebarThreadUndoNotice />
@@ -338,6 +365,22 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
     </SidebarMenu>
   );
 });
+
+/** Whole-machine load of this server, so a busy host is visible before threads slow down. */
+function SidebarServerUsage() {
+  const usage = useEnvironmentHostUsage(usePrimaryEnvironmentId());
+  if (usage === null) return null;
+  const [load, memory] = usage.split("\n");
+  return (
+    <div className="flex items-start gap-1.5 px-2 font-mono text-2xs tabular-nums text-muted-foreground">
+      <ServerIcon aria-hidden className="mt-px size-3 shrink-0" />
+      <div className="min-w-0">
+        <p className="truncate">{load}</p>
+        <p className="truncate">{memory}</p>
+      </div>
+    </div>
+  );
+}
 
 export const SidebarChromeFooter = memo(function SidebarChromeFooter({
   isElectron,
@@ -351,6 +394,7 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
         <SidebarProviderUpdatePill />
         <SidebarUpdateArchitectureWarning />
       </div>
+      <SidebarServerUsage />
       <div className={cn(isElectron && "drag-region")}>
         <SidebarUtilityMenu />
       </div>

@@ -1,4 +1,4 @@
-import type { ProjectId, TaskFolderError, WorktreeLayoutCommandKind } from "@t3tools/contracts";
+import type { ProjectId, TaskFolderError } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { commandHash, failed } from "./LayoutCommandApprovals.ts";
+import { type ApprovalKind, commandHash, failed } from "./LayoutCommandApprovals.ts";
 
 /**
  * Records and withdraws approvals of a project's `worktreeLayout` commands. An approval lets the
@@ -18,7 +18,7 @@ export class LayoutCommandApprovalWrites extends Context.Service<
     /** `command` is the text the person was shown; null withdraws the approval. */
     readonly set: (input: {
       readonly projectId: ProjectId;
-      readonly kind: WorktreeLayoutCommandKind;
+      readonly kind: ApprovalKind;
       readonly command: string | null;
     }) => Effect.Effect<void, TaskFolderError>;
   }

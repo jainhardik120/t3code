@@ -24,6 +24,8 @@ const summary: UsageSummary = {
   contractVersion: USAGE_CONTRACT_VERSION,
   readAt: "2026-09-05T12:00:00Z",
   buckets: [],
+  projects: [],
+  sessions: [],
   sources: [],
   pricing,
   scanDurationMs: 1,

@@ -226,11 +226,6 @@ const SHELL_ESCAPE = /\\([\s'"\\()[\]{}<>|&;$`!*?#~^=,])/g;
 // Inside POSIX double quotes a backslash only escapes these; `"\q"` keeps its backslash.
 const DOUBLE_QUOTED_ESCAPE = /\\(["\\$`])/g;
 
-/** Decodes backslash escapes in an unquoted POSIX shell path. */
-export function unescapeShellPath(value: string): string {
-  return value.replace(SHELL_ESCAPE, "$1");
-}
-
 // Folder browsers only navigate `~/` home paths, so a pasted `~\` path is not a replacement.
 function isPastedFolderPath(value: string): boolean {
   return isAbsolutePath(value) || value.startsWith("~/");
@@ -277,4 +272,38 @@ export function resolveWorkspaceFilePath(path: string, workspaceRoot: string): s
   const isWindows = isWindowsAbsolutePath(workspaceRoot);
   const base = workspaceRoot.replace(isWindows ? /[/\\]+$/ : /\/+$/, "");
   return isWindows ? `${base}\\${path.replaceAll("/", "\\")}` : `${base}/${path}`;
+}
+
+const homePathPatterns = new Map<string, RegExp>();
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Writes each home directory as `~` where it starts a path, for display only.
+ * `/home/al` is left alone inside `/home/alice` and `/mnt/home/al`. The dashed
+ * form tools use for folder names (`-home-al-code`) becomes `-~-code`.
+ */
+export function tildifyHomePaths(text: string, homeDirectories: ReadonlyArray<string>): string {
+  if (homeDirectories.length === 0) return text;
+  const key = homeDirectories.join("\0");
+  let pattern = homePathPatterns.get(key);
+  if (pattern === undefined) {
+    const homes = homeDirectories
+      .map((home) => home.replace(/[\\/]+$/, ""))
+      .filter((home) => home.length > 1)
+      .sort((a, b) => b.length - a.length);
+    const spellings = homes
+      .flatMap((home) => (isWindowsDrivePath(home) ? [home, home.replaceAll("\\", "/")] : [home]))
+      .map(escapeRegExp);
+    const dashed = homes
+      .filter((home) => home.startsWith("/"))
+      .map((home) => escapeRegExp(home.replaceAll("/", "-")));
+    const alternatives = [
+      ...(spellings.length > 0 ? [`(?<![\\w.~/\\\\-])(?:${spellings.join("|")})(?![\\w.-])`] : []),
+      ...(dashed.length > 0 ? [`(?<![\\w.-])(?:${dashed.join("|")})(?![\\w.])`] : []),
+    ];
+    pattern = alternatives.length === 0 ? /(?!)/g : new RegExp(alternatives.join("|"), "g");
+    homePathPatterns.set(key, pattern);
+  }
+  return text.replace(pattern, (match) => (match.startsWith("-") ? "-~" : "~"));
 }

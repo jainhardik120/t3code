@@ -15,7 +15,14 @@ import {
 import { isLoopbackHost } from "@t3tools/shared/preview";
 import { useMessages, T, useGT, Var } from "gt-react";
 
-import { CableIcon, GlobeIcon, SquareIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
+import {
+  CableIcon,
+  EthernetPortIcon,
+  GlobeIcon,
+  SquareIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+} from "lucide-react";
 import { memo, type MouseEvent, useState } from "react";
 
 import {
@@ -37,6 +44,7 @@ import {
 } from "../../state/portForwards";
 import { environmentPresentations } from "../../state/presentation";
 import { previewEnvironment } from "../../state/preview";
+import { useRightPanelStore } from "../../rightPanelStore";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { openDiscoveredPort } from "../preview/openDiscoveredPort";
@@ -196,7 +204,7 @@ function ThreadServersList(props: ThreadServersPanelProps) {
           const key = serverKey(server);
           const stoppable = canStop && supportsStop && server.pid !== null;
           const forward = findPortForward(forwards, props.environmentId, server.port);
-          const actionCount = Number(stoppable) + Number(canForward);
+          const actionCount = Number(stoppable) + Number(canForward) + Number(canOpen);
           return (
             <li
               key={key}
@@ -225,6 +233,7 @@ function ThreadServersList(props: ThreadServersPanelProps) {
                       "flex min-w-0 flex-1 flex-col gap-0.5",
                       actionCount === 1 && "pe-6",
                       actionCount === 2 && "pe-12",
+                      actionCount === 3 && "pe-18",
                     )}
                   >
                     <span className="truncate text-sm font-medium leading-4 text-foreground/85">
@@ -300,6 +309,27 @@ function ThreadServersList(props: ThreadServersPanelProps) {
                           className={cn("size-3.5", forward && "text-primary")}
                         />
                       )}
+                    </SharedTooltipTrigger>
+                  ) : null}
+                  {canOpen ? (
+                    <SharedTooltipTrigger
+                      render={
+                        <ThreadDetailsControl
+                          size="icon-xs"
+                          variant="ghost"
+                          part="icon"
+                          aria-label={gt`Forward localhost:${{ port: server.port }} to any device`}
+                          onClick={() =>
+                            useRightPanelStore
+                              .getState()
+                              .openPort(threadRef, `http://localhost:${server.port}/`)
+                          }
+                        />
+                      }
+                      label={<T>Forward and open on any device</T>}
+                      side="left"
+                    >
+                      <EthernetPortIcon aria-hidden className="size-3" />
                     </SharedTooltipTrigger>
                   ) : null}
                   {stoppable ? (

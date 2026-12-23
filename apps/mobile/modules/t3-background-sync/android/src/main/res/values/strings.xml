@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="t3_background_sync_channel">Background sync</string>
+  <string name="t3_background_sync_text">Keeping threads up to date</string>
+</resources>

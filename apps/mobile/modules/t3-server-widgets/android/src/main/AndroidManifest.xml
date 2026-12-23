@@ -1,0 +1,22 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.INTERNET" />
+  <application>
+    <receiver android:name=".ServerStatusWidget" android:exported="false" android:label="@string/t3_widget_server_name">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/t3_widget_server_info" />
+    </receiver>
+    <receiver android:name=".ActiveThreadsWidget" android:exported="false" android:label="@string/t3_widget_threads_name">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/t3_widget_threads_info" />
+    </receiver>
+    <receiver android:name=".WidgetRefreshReceiver" android:exported="false">
+      <intent-filter>
+        <action android:name="expo.modules.t3serverwidgets.REFRESH" />
+      </intent-filter>
+    </receiver>
+  </application>
+</manifest>

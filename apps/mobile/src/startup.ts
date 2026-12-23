@@ -1,7 +1,7 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import * as SplashScreen from "expo-splash-screen";
-import { Dimensions, Platform } from "react-native";
+import { AppRegistry, Dimensions, Platform } from "react-native";
 
 import { environmentCatalog } from "./connection/catalog";
 import { prewarmDpopProofKeyPair } from "./features/cloud/dpop";
@@ -9,6 +9,7 @@ import {
   disposeOnFoundationReplace,
   type FoundationHotModule,
 } from "./lib/foundation-fast-refresh";
+import { BACKGROUND_SYNC_TASK } from "./native/backgroundSync";
 import { appAtomRegistry } from "./state/atom-registry";
 import { mobilePreferencesAtom } from "./state/preferences";
 import { shellCachesReadAtom } from "./state/shell";
@@ -27,6 +28,8 @@ void SplashScreen.preventAutoHideAsync().catch(() => {});
 // covers the splash with an identical first frame, so the fade is invisible there.
 if (Platform.OS === "ios") SplashScreen.setOptions({ fade: true, duration: 250 });
 prewarmDpopProofKeyPair();
+// The native service ends each task itself; JavaScript only has to accept it.
+AppRegistry.registerHeadlessTask(BACKGROUND_SYNC_TASK, () => () => new Promise(() => {}));
 
 /**
  * On wide iOS layouts (iPad / unfolded columns), starts reading the remembered thread's cached

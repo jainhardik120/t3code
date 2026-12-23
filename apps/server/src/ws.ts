@@ -2,6 +2,7 @@ import {
   AgentToolsListError,
   GitCommandError,
   OrchestrationDispatchCommandError,
+  ContainerAgentError,
 } from "@t3tools/contracts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -25,10 +26,12 @@ import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Base64 from "effect/encoding/Base64";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -36,6 +39,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -60,6 +64,7 @@ import {
   ClientConnectionMethod,
   ClientDeviceType,
   ClientOs,
+  CLIENT_LABS_SETTING_KEYS,
   ClientSurface,
   ClientWebDeployment,
   type DiscoveredLocalServerList,
@@ -118,6 +123,7 @@ import {
   type ServerConfig as ClientServerConfig,
   type ServerConfigStreamEvent,
   type ServerDirectEndpoint,
+  type ServerTelemetryStatus,
   type ServerLifecycleStreamEvent,
   type ServerProvider,
   type ServerSettings as ContractServerSettings,
@@ -139,7 +145,9 @@ import {
   PersistChatAttachmentsError,
   RpcClientId,
   EnvironmentAuthorizationError,
+  PushRegistrationError,
   ThreadId,
+  type RunId,
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
   WS_METHODS,
@@ -154,6 +162,8 @@ import {
 import { RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
+import * as widgetTokens from "./push/widgetTokens.ts";
+import * as PushDevices from "./persistence/PushDevices.ts";
 import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ServerConfig from "./config.ts";
@@ -161,6 +171,8 @@ import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
+import * as AgentActivity from "./orchestration-v2/AgentActivity.ts";
+import * as BackgroundCommandOutput from "./orchestration-v2/BackgroundCommandOutput.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
@@ -202,6 +214,7 @@ import { shellReplayFromChanges } from "./orchestration-v2/ShellChangeLog.ts";
 import {
   ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
   ProjectionStoreThreadNotFoundError,
+  ProjectionStoreV2,
 } from "./orchestration-v2/ProjectionStore.ts";
 import {
   coalesceLiveUpdatedEvents,
@@ -257,7 +270,11 @@ import * as StorageCleanup from "./storageCleanup.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
-import { withSocketHeartbeat } from "./socketHeartbeat.ts";
+import {
+  MOBILE_SOCKET_HEARTBEAT_INTERVAL,
+  SOCKET_HEARTBEAT_INTERVAL,
+  withSocketHeartbeat,
+} from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
@@ -274,6 +291,7 @@ import * as PortScanner from "./preview/PortScanner.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
 import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
 import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalWrites.ts";
+import * as ContainerAgentCatalog from "./containerAgents/ContainerAgentCatalog.ts";
 import * as TaskFolders from "./workspace/TaskFolders.ts";
 import * as KnownWorkspaces from "./workspace/KnownWorkspaces.ts";
 import * as WorkspaceFileSystem from "./workspace/WorkspaceFileSystem.ts";
@@ -313,6 +331,19 @@ import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
 import type { TelemetryOwner } from "./telemetry/Identify.ts";
 import * as UsageService from "./usage/UsageService.ts";
+import * as UsageWeeks from "./usage/UsageWeeks.ts";
+import {
+  chatgptGetConversation,
+  chatgptGetOverview,
+  chatgptListConversations,
+  chatgptSearch,
+  chatgptSend,
+} from "./chatgpt/handlers.ts";
+import {
+  attachSessionLinks,
+  buildSessionLinks,
+  type ThreadLabel,
+} from "./usage/usageSessionLinks.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
@@ -358,6 +389,7 @@ import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import { requestUrl } from "./requestUrl.ts";
 
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
+const AGENT_ACTIVITY_INTERVAL = Duration.seconds(3);
 const isProviderUploadFeedbackError = Schema.is(ProviderUploadFeedbackError);
 const isOrchestratorThreadAlreadyExistsError = Schema.is(
   Orchestrator.OrchestratorThreadAlreadyExistsError,
@@ -547,7 +579,12 @@ const withLateConfigDiscovery = <E, R>(
           case "providerStatuses":
             return [{ ...current, providers: event.payload.providers }, [event]];
           case "settingsUpdatedWithLabel": {
-            const updated = { ...current, settings: event.event.payload.settings };
+            const { settings, ...telemetryStatus } = event.event.payload;
+            const updated = {
+              ...current,
+              settings,
+              observability: { ...current.observability, ...telemetryStatus },
+            };
             if (event.label === current.environment.label) return [updated, [event.event]];
             // Clients read the environment's label from snapshots, so a rename resends one.
             const next = {
@@ -900,7 +937,7 @@ const withCompactServerConfigStream = (options: {
           ];
         }
         case "settingsUpdated": {
-          const nextSettings = event.payload.settings;
+          const { settings: nextSettings, ...telemetryStatus } = event.payload;
           if (!options.sparseSettings || lastSentSettings === undefined) {
             return [nextSettings, [event]];
           }
@@ -910,7 +947,10 @@ const withCompactServerConfigStream = (options: {
               {
                 version: 1,
                 type: "settingsPatched",
-                payload: diffServerSettingsWire(lastSentSettings, nextSettings),
+                payload: {
+                  ...diffServerSettingsWire(lastSentSettings, nextSettings),
+                  ...telemetryStatus,
+                },
               },
             ],
           ];
@@ -1174,6 +1214,7 @@ function filesystemBrowseFailureContext(error: WorkspaceEntries.WorkspaceEntries
 function projectFileFailureContext(
   error:
     | WorkspaceFileSystem.WorkspaceFileSystemError
+    | WorkspaceFileSystem.WorkspaceFileChangedError
     | WorkspacePaths.WorkspacePathOutsideRootError
     | KnownWorkspaces.UnknownWorkspaceError,
 ): {
@@ -1204,6 +1245,8 @@ function projectFileFailureContext(
       return { failure: "path_not_file", resolvedPath: error.resolvedPath };
     case "WorkspaceBinaryFileError":
       return { failure: "binary_file", resolvedPath: error.resolvedPath };
+    case "WorkspaceFileChangedError":
+      return { failure: "changed_on_disk", resolvedPath: error.resolvedPath };
     default:
       return unexpectedCompatibilityError(error);
   }
@@ -1233,6 +1276,7 @@ const SERVER_CONFIG_WS_RPC_TAGS = [
   WS_METHODS.subscribeServerConfig,
   WS_METHODS.serverGetSettings,
   WS_METHODS.serverUpdateSettings,
+  WS_METHODS.serverSetTelemetryTier,
   WS_METHODS.serverUpsertKeybinding,
   WS_METHODS.serverRemoveKeybinding,
   WS_METHODS.serverRefreshProviders,
@@ -1242,6 +1286,7 @@ export const ServerConfigWsRpcGroup = pickServerWsRpcGroup(SERVER_CONFIG_WS_RPC_
 const SERVER_LIFECYCLE_TELEMETRY_WS_RPC_TAGS = [
   WS_METHODS.serverProbe,
   WS_METHODS.serverReportClientActivity,
+  WS_METHODS.serverReportClientError,
   WS_METHODS.subscribeServerLifecycle,
   WS_METHODS.serverGetResourceTelemetryHistory,
   WS_METHODS.serverRetryResourceTelemetry,
@@ -1378,6 +1423,7 @@ function toAuthAccessStreamEvent(
 }
 
 const isClientSurface = Schema.is(ClientSurface);
+const isClientLabsSettingKey = Schema.is(Schema.Literals(CLIENT_LABS_SETTING_KEYS));
 const isClientConnectionMethod = Schema.is(ClientConnectionMethod);
 const isClientDeviceType = Schema.is(ClientDeviceType);
 const isClientOs = Schema.is(ClientOs);
@@ -1422,6 +1468,10 @@ function readClientAnalyticsProps(request: HttpServerRequest.HttpServerRequest) 
   const webDeployment = url.value.searchParams.get("clientWebDeployment");
   const browser = url.value.searchParams.get("clientBrowser")?.trim() ?? "";
   const connectionMethod = url.value.searchParams.get("connectionMethod");
+  // Sent by a client at Full only. Names from the closed list, never a value.
+  const clientLabs = (url.value.searchParams.get("clientLabs") ?? "")
+    .split(",")
+    .filter(isClientLabsSettingKey);
   const rawOsMajorVersion = url.value.searchParams.get("clientOsMajorVersion") ?? "";
   const osMajorVersion = Number(rawOsMajorVersion);
   const deviceModel = url.value.searchParams.get("clientDeviceModel")?.trim() ?? "";
@@ -1450,6 +1500,7 @@ function readClientAnalyticsProps(request: HttpServerRequest.HttpServerRequest) 
     ...(hasOsMajorVersion ? { osMajorVersion, clientOsMajorVersion: osMajorVersion } : {}),
     ...(hasDeviceModel ? { deviceModel, clientDeviceModel: deviceModel } : {}),
     ...(isClientConnectionMethod(connectionMethod) ? { connectionMethod } : {}),
+    ...(clientLabs.length > 0 ? { clientLabs } : {}),
   };
 }
 
@@ -2268,6 +2319,16 @@ export const layerServerConfigWsRpc = (options: {
       const config = yield* ServerConfig.ServerConfig;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const hostEnvironment = yield* HostProcess.Environment;
+      const analytics = yield* AnalyticsService.AnalyticsService;
+      // Relay tracing has additional OTel switches that the client cannot read.
+      const telemetryObservability = (telemetry: ServerTelemetryStatus) => ({
+        telemetry,
+        relayTracingAllowed: RelayTracing.allowedFor(
+          hostEnvironment,
+          serverSettings.managedPolicy,
+          telemetry.configuredTier,
+        ),
+      });
       const secretResolver = yield* SecretResolver.SecretResolver;
       const projectService = yield* ProjectService.ProjectService;
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
@@ -2411,10 +2472,7 @@ export const layerServerConfigWsRpc = (options: {
                 }
               : {}),
             otlpLogsEnabled: config.otlpLogsUrl !== undefined,
-            relayTracingAllowed: RelayTracing.allowedFor(
-              hostEnvironment,
-              serverSettings.managedPolicy,
-            ),
+            ...telemetryObservability(yield* analytics.status),
           },
           settings,
           ...(serverSettings.managedPolicy === undefined
@@ -2458,6 +2516,7 @@ export const layerServerConfigWsRpc = (options: {
           Effect.map(serverSettings.getSettings, (settings) =>
             ServerSettings.redactServerSettingsForClient(settings, settingsClient),
           ),
+        [WS_METHODS.serverSetTelemetryTier]: (input) => analytics.setTier(input),
         [WS_METHODS.serverUpdateSettings]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* ({
@@ -2756,14 +2815,44 @@ export const layerServerConfigWsRpc = (options: {
                       })),
                     )
                   : Stream.empty;
-              const settingsUpdates = settingsChanges.pipe(
-                Stream.map((settings) =>
-                  ServerSettings.redactServerSettingsForClient(settings, settingsClient),
+              // A telemetry status change rides on a settings push, so every client version
+              // reads it. The stream starts with the current status, compared with the snapshot
+              // above: a change between the two, such as a shell that answered, is not lost.
+              const snapshotObservability = telemetryObservability(
+                serverConfig.observability.telemetry,
+              );
+              // Seeded from the snapshot this subscription sent first, so it always has a value.
+              const lastSettings = yield* Ref.make(serverConfig.settings);
+              const telemetryUpdates = analytics.statusChanges.pipe(
+                Stream.map(telemetryObservability),
+                Stream.dropWhile((extra) => Equal.equals(extra, snapshotObservability)),
+                // A status change still reaches the client when the settings read fails: it goes
+                // out with the last settings this subscription saw.
+                Stream.mapEffect((extra) =>
+                  serverSettings.getSettings.pipe(
+                    Effect.tap((settings) => Ref.set(lastSettings, settings)),
+                    Effect.catch(() => Ref.get(lastSettings)),
+                    Effect.map((settings) => ({ settings, extra })),
+                  ),
                 ),
-                Stream.map((settings) => ({
+              );
+              const settingsUpdates = Stream.merge(
+                settingsChanges.pipe(
+                  Stream.tap((settings) => Ref.set(lastSettings, settings)),
+                  Stream.map((settings) => ({ settings, extra: {} })),
+                ),
+                telemetryUpdates,
+              ).pipe(
+                Stream.map(({ settings, extra }) => ({
                   version: 1 as const,
                   type: "settingsUpdated" as const,
-                  payload: { settings },
+                  payload: {
+                    settings: ServerSettings.redactServerSettingsForClient(
+                      settings,
+                      settingsClient,
+                    ),
+                    ...extra,
+                  },
                 })),
               );
 
@@ -2841,6 +2930,7 @@ export const layerServerConfigWsRpc = (options: {
 export const layerServerLifecycleAndTelemetryWsRpc = (currentSessionId: AuthSessionId) =>
   ServerLifecycleAndTelemetryWsRpcGroup.toLayer(
     Effect.gen(function* () {
+      const analytics = yield* AnalyticsService.AnalyticsService;
       const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
       const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
       const resourceTelemetry = yield* ResourceTelemetry.ResourceTelemetry;
@@ -2858,6 +2948,7 @@ export const layerServerLifecycleAndTelemetryWsRpc = (currentSessionId: AuthSess
         ),
       );
       return ServerLifecycleAndTelemetryWsRpcGroup.of({
+        [WS_METHODS.serverReportClientError]: (input) => analytics.recordError(input),
         [WS_METHODS.serverProbe]: (_input) =>
           Effect.map(DateTime.now, (now) => ({ serverTime: DateTime.formatIso(now) })),
         [WS_METHODS.serverGetResourceTelemetryHistory]: (input) =>
@@ -3420,6 +3511,7 @@ const layerWsRpc = (
                 Effect.orElseSucceed(() => null),
               );
         const usage = yield* UsageService.UsageService;
+        const usageWeeks = yield* UsageWeeks.UsageWeeks;
         const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
         const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
         const repositoryIdentityResolver =
@@ -3460,6 +3552,7 @@ const layerWsRpc = (
         const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
         const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
         const taskFolders = yield* TaskFolders.TaskFolders;
+        const containerAgentCatalog = yield* ContainerAgentCatalog.ContainerAgentCatalog;
         const layoutCommandApprovalWrites =
           yield* LayoutCommandApprovalWrites.LayoutCommandApprovalWrites;
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
@@ -3483,6 +3576,126 @@ const layerWsRpc = (
         const hostResources = yield* HostResources.HostResources;
         const processResourceMonitor = yield* ProcessResourceMonitor.ProcessResourceMonitor;
         const relayClient = yield* RelayClient.RelayClient;
+        const agentActivity = yield* AgentActivity.AgentActivity;
+        const backgroundCommandOutput = yield* BackgroundCommandOutput.BackgroundCommandOutput;
+        const projections = yield* ProjectionStoreV2;
+        const pushDevices = yield* PushDevices.PushDeviceRepository;
+        /**
+         * Usage summary, with sessions this server drove linked to their threads.
+         *
+         * A failure to resolve links must not fail the page: the numbers are the
+         * point and the labels are an enrichment, so a broken lookup degrades to
+         * unlabelled rows.
+         */
+        const readUsageSummary = Effect.fn("readUsageSummary")(function* (
+          input: Parameters<typeof usage.readSummary>[0],
+        ) {
+          const summary = yield* usage.readSummary(input);
+          const links = yield* projections.listNativeSessions().pipe(
+            Effect.map(buildSessionLinks),
+            Effect.catchCause(() => Effect.succeed(new Map<string, ThreadLabel>())),
+          );
+          return attachSessionLinks(summary, links);
+        });
+
+        /**
+         * Cost of the provider session a thread is currently on.
+         *
+         * The transcript's session id is only known to this server, through the
+         * projected provider thread, so the client asks by thread and the lookup happens here.
+         */
+        const readThreadUsageCost = Effect.fn("readThreadUsageCost")(function* (input: {
+          readonly threadId: ThreadId;
+        }) {
+          const sessions = yield* projections
+            .listNativeSessions(input.threadId)
+            .pipe(Effect.catchCause(() => Effect.succeed([])));
+          const current = sessions.at(-1);
+          if (current === undefined) return null;
+          return yield* usage.readSessionCost(current.nativeId);
+        });
+
+        /**
+         * Cost of one run: the transcript records its sessions wrote while it ran. A session can
+         * change between attempts (recovery, provider switch), so every attempt's session counts.
+         */
+        const readTurnUsage = Effect.fn("readTurnUsage")(function* (input: {
+          readonly threadId: ThreadId;
+          readonly runId: RunId;
+        }) {
+          const found = yield* Effect.gen(function* () {
+            const run = yield* projections.getRun(input.threadId, input.runId);
+            if (run === undefined) return null;
+            const { attempts } = yield* projections.getThreadRecords(input.threadId, ["attempts"]);
+            const runAttempts = attempts.filter((attempt) => attempt.runId === input.runId);
+            if (runAttempts.length === 0) return null;
+            const records = yield* projections.getThreadRecords(
+              input.threadId,
+              ["providerThreads", "providerTurns"],
+              {
+                providerThreadIds: runAttempts.map((attempt) => attempt.providerThreadId),
+                providerTurnAttemptIds: runAttempts.map((attempt) => attempt.id),
+              },
+            );
+            const sessionIds = new Set<string>();
+            for (const attempt of runAttempts) {
+              if (attempt.nativeThreadId !== undefined) sessionIds.add(attempt.nativeThreadId);
+            }
+            for (const thread of records.providerThreads) {
+              if (thread.nativeThreadRef?.nativeId) sessionIds.add(thread.nativeThreadRef.nativeId);
+            }
+            for (const turn of records.providerTurns) {
+              if (turn.nativeThreadRef?.nativeId) sessionIds.add(turn.nativeThreadRef.nativeId);
+            }
+            const lastUsage = records.providerTurns
+              .filter((turn) => turn.tokenUsage !== undefined)
+              .toSorted((a, b) => b.ordinal - a.ordinal)[0]?.tokenUsage;
+            const context =
+              lastUsage === undefined
+                ? undefined
+                : { usedTokens: lastUsage.usedTokens, maxTokens: lastUsage.maxTokens ?? null };
+            // The running total spans every session the thread has used, not only this run's.
+            const { providerThreads } = yield* projections.getThreadRecords(
+              input.threadId,
+              ["providerThreads"],
+              {
+                providerThreadIds: [
+                  ...new Set(attempts.map((attempt) => attempt.providerThreadId)),
+                ],
+              },
+            );
+            const threadSessionIds = new Set<string>();
+            for (const attempt of attempts) {
+              if (attempt.nativeThreadId !== undefined)
+                threadSessionIds.add(attempt.nativeThreadId);
+            }
+            for (const thread of providerThreads) {
+              if (thread.nativeThreadRef?.nativeId)
+                threadSessionIds.add(thread.nativeThreadRef.nativeId);
+            }
+            return { run, sessionIds, threadSessionIds, context };
+          }).pipe(Effect.catchCause(() => Effect.succeed(null)));
+          if (found === null) return null;
+          const { run, sessionIds, threadSessionIds, context } = found;
+          const startedAt = run.startedAt ?? run.requestedAt;
+          const nowMs = yield* Clock.currentTimeMillis;
+          const totals = yield* usage.readTurnUsage({
+            sessionIds: [...sessionIds],
+            threadSessionIds: [...threadSessionIds],
+            sinceMs: DateTime.toEpochMillis(startedAt),
+            // Transcript lines are stamped by the provider's clock, a moment before T3 hears the end.
+            untilMs:
+              run.completedAt === null ? nowMs : DateTime.toEpochMillis(run.completedAt) + 2_000,
+          });
+          if (totals === null) return null;
+          return {
+            startedAt: DateTime.formatIso(startedAt),
+            completedAt: run.completedAt === null ? null : DateTime.formatIso(run.completedAt),
+            ...totals,
+            ...(context === undefined ? {} : { context }),
+          };
+        });
+
         // Webhook URLs start agents; expose them only to operate-scoped sessions while keeping tasks readable.
         const withVisibleWebhookUrls = (result: ScheduledTaskListResult): ScheduledTaskListResult =>
           currentSession.scopes.includes(AuthOrchestrationOperateScope)
@@ -3651,6 +3864,20 @@ const layerWsRpc = (
             threadManagement.forceStopThread(input),
           [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: (input) =>
             readWorkflowScript({ scriptPath: input.scriptPath }),
+          [ORCHESTRATION_V2_WS_METHODS.getBackgroundCommandOutput]: (input) =>
+            backgroundCommandOutput.read(input).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationV2GetThreadProjectionError({
+                    threadId: input.threadId,
+                    message:
+                      cause.reason === "not-background"
+                        ? "This command did not run in the background."
+                        : "Could not read the background command's output.",
+                    cause,
+                  }),
+              ),
+            ),
           [ORCHESTRATION_V2_WS_METHODS.getNativeChildWork]: (input) =>
             nativeChildWork.getNativeChildWork(input),
           [ORCHESTRATION_V2_WS_METHODS.getTurnItem]: (input) =>
@@ -3805,6 +4032,9 @@ const layerWsRpc = (
                         interactionMode: input.interactionMode,
                         workspaceStrategy,
                         ...(input.group === undefined ? {} : { group: input.group }),
+                        ...(input.containerAgent === undefined
+                          ? {}
+                          : { containerAgent: input.containerAgent }),
                         ...(input.initialMessage === undefined
                           ? {}
                           : {
@@ -4381,12 +4611,79 @@ const layerWsRpc = (
           [WS_METHODS.serverGetHostResources]: (_input) => hostResources.read,
           [WS_METHODS.serverGetProcessResourceHistory]: (input) =>
             processResourceMonitor.readHistory(input),
-          [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
+          [WS_METHODS.serverGetUsageSummary]: (input) => readUsageSummary(input),
+          [WS_METHODS.serverGetThreadUsageCost]: (input) => readThreadUsageCost(input),
+          [WS_METHODS.serverGetTurnUsage]: (input) => readTurnUsage(input),
+          [WS_METHODS.serverGetUsageWeeks]: (_input) => usageWeeks.read,
+          [WS_METHODS.serverGetUsageWeekSlots]: (input) => usageWeeks.readSlots(input),
+          [WS_METHODS.chatgptGetOverview]: (_input) => chatgptGetOverview,
+          [WS_METHODS.chatgptListConversations]: (input) => chatgptListConversations(input),
+          [WS_METHODS.chatgptGetConversation]: (input) => chatgptGetConversation(input),
+          [WS_METHODS.chatgptSearch]: (input) => chatgptSearch(input),
+          [WS_METHODS.chatgptSend]: (input) => chatgptSend(input),
           [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
           [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
           [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
           [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
-          [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),
+          [WS_METHODS.serverSignalProcess]: (input) =>
+            agentActivity.signalScopedProcess(input).pipe(
+              Effect.flatMap(
+                Option.match({
+                  onNone: () => processDiagnostics.signal(input),
+                  onSome: Effect.succeed,
+                }),
+              ),
+            ),
+          [WS_METHODS.pushRegisterToken]: Effect.fn("ws.pushRegisterToken")(
+            function* (input) {
+              const now = yield* DateTime.now;
+              yield* pushDevices.upsert({
+                deviceId: input.deviceId,
+                sessionId: currentSessionId,
+                platform: input.platform,
+                token: input.token,
+                label: input.label ?? null,
+                appVersion: input.appVersion ?? null,
+                preferences: input.preferences,
+                now,
+              });
+              return { registered: true };
+            },
+            Effect.mapError(
+              (cause) =>
+                new PushRegistrationError({
+                  message:
+                    cause instanceof Error ? cause.message : "Failed to register push token.",
+                }),
+            ),
+          ),
+          [WS_METHODS.pushUnregisterToken]: (input) =>
+            pushDevices.deleteByDeviceId({ deviceId: input.deviceId }).pipe(
+              Effect.map((unregistered) => ({ unregistered })),
+              Effect.mapError(
+                (cause) =>
+                  new PushRegistrationError({
+                    message:
+                      cause instanceof Error ? cause.message : "Failed to unregister push token.",
+                  }),
+              ),
+            ),
+          [WS_METHODS.pushIssueWidgetToken]: (input) =>
+            widgetTokens.issue(input).pipe(
+              Effect.provideService(EnvironmentAuth.EnvironmentAuth, serverAuth),
+              Effect.tapError((cause) => Effect.logWarning("widget token issue failed", { cause })),
+              Effect.mapError(
+                () => new PushRegistrationError({ message: "Failed to issue a widget token." }),
+              ),
+            ),
+          [WS_METHODS.subscribeAgentActivity]: (_input) =>
+            // A failed sample (telemetry restarting) skips that tick instead of ending the stream.
+            Stream.tick(AGENT_ACTIVITY_INTERVAL).pipe(
+              Stream.mapEffect(() => Effect.option(agentActivity.read)),
+              Stream.filterMap(
+                Option.match({ onNone: () => Result.failVoid, onSome: Result.succeed }),
+              ),
+            ),
           [WS_METHODS.cloudGetRelayClientStatus]: (_input) => relayClient.resolve,
           [WS_METHODS.cloudInstallRelayClient]: (_input) =>
             Stream.callback<RelayClientInstallProgressEvent, RelayClientInstallFailedError>(
@@ -4726,6 +5023,30 @@ const layerWsRpc = (
                 layoutCommandApprovalWrites.set({ projectId: input.projectId, ...approval }),
               { discard: true },
             ).pipe(Effect.andThen(taskFolders.layoutCommands(input.projectId))),
+          [WS_METHODS.containerAgentsList]: (input) =>
+            containerAgentCatalog.list(input.projectId).pipe(Effect.map((agents) => ({ agents }))),
+          [WS_METHODS.containerAgentsSaveSecrets]: (input) =>
+            containerAgentCatalog.saveSecrets(input).pipe(Effect.map((agents) => ({ agents }))),
+          // As above: only a person's client session approves an agent's files.
+          [WS_METHODS.containerAgentsApprove]: (input) =>
+            layoutCommandApprovalWrites
+              .set({
+                projectId: input.projectId,
+                kind: ContainerAgentCatalog.approvalKind(input.name),
+                command: input.reviewText,
+              })
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new ContainerAgentError({
+                      operation: "start",
+                      detail: "Could not save the approval.",
+                      cause,
+                    }),
+                ),
+                Effect.andThen(containerAgentCatalog.list(input.projectId)),
+                Effect.map((agents) => ({ agents })),
+              ),
           [WS_METHODS.attachmentsCreateUploadUrl]: (input) => issueAttachmentUploadUrl(input),
           [WS_METHODS.attachmentsDelete]: (input) => deletePendingAttachment(input.attachmentId),
           [WS_METHODS.agentSessionsScan]: () => agentSessionScanner.scan,
@@ -5112,13 +5433,13 @@ export const makeWsRoute = <E, R>(
         delete NodeHttpServerRequest.toIncomingMessage(request).headers["sec-websocket-extensions"];
       }
       const clientAnalyticsProps = readClientAnalyticsProps(request);
-      yield* analytics.recordOwners(readClientOwners(request), "client");
+      yield* analytics.watchOwners(readClientOwners(request), "client");
       const ackWindow = parseSocketAckWindow(
         url.value.searchParams.get(SOCKET_ACK_WINDOW_QUERY_PARAM),
       );
       const middleware = Layer.merge(
         RpcAuthorization.layer(session.scopes, (method, payload) => {
-          // Anonymous product signal: the feature and its enum variant,
+          // Usage event with the feature and its enum variant,
           // credited to the connecting client's surface only.
           const usage = featureUsage(method, payload);
           return usage === undefined
@@ -5166,7 +5487,12 @@ export const makeWsRoute = <E, R>(
           Object.create(request, {
             upgrade: {
               value: Effect.map(request.upgrade, (socket) =>
-                withSocketHeartbeat(splitFrames ? splitLargeSocketFrames(socket) : socket),
+                withSocketHeartbeat(
+                  splitFrames ? splitLargeSocketFrames(socket) : socket,
+                  url.value.searchParams.get("clientSurface") === "mobile"
+                    ? MOBILE_SOCKET_HEARTBEAT_INTERVAL
+                    : SOCKET_HEARTBEAT_INTERVAL,
+                ),
               ),
             },
           }),

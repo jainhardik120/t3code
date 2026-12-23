@@ -4,6 +4,7 @@ import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { useMessages } from "gt-react";
 
 import { useFileMetadata } from "../../hooks/useFileMetadata";
+import { useHomePathDisplay } from "../../hooks/useHomePathDisplay";
 import { TooltipPath } from "../ui/tooltip";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 
@@ -31,11 +32,12 @@ export function WorkspaceEntryTooltip(props: {
   cwd?: string | undefined;
 }) {
   const metadata = useFileMetadata(props.environmentId, props.path, props.cwd);
+  const homePathDisplay = useHomePathDisplay();
   const messages = useMessages();
   const locale = useFormattingLocale();
   return (
     <>
-      <TooltipPath>{props.label ?? props.path}</TooltipPath>
+      <TooltipPath>{homePathDisplay(props.label ?? props.path)}</TooltipPath>
       {metadata?.byteLength === undefined
         ? null
         : ` · ${formatAttachmentSize(metadata.byteLength, messages, locale)}`}

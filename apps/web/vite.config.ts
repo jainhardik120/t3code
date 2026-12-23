@@ -522,6 +522,8 @@ export default defineConfig(({ command, mode }) => {
                   // all compare against the URL the client used.
                   changeOrigin: false,
                   ...(prefix === "/ws" || prefix === "/api" ? { ws: true } : {}),
+                  // Cookie sockets under /api compare Origin to the forwarded host.
+                  ...(prefix === "/api" ? { xfwd: true } : {}),
                 },
               ]),
             ),

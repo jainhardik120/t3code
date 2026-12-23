@@ -260,6 +260,7 @@ interface BackgroundWorkNowInput {
   readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
   readonly turnItems: ThreadStructure["turnItems"];
   readonly locale: string | undefined;
+  readonly homePathDisplay?: (text: string) => string;
   readonly stopDisabled: boolean;
   readonly stopping: boolean;
   readonly onStop: () => Promise<void>;
@@ -268,6 +269,8 @@ interface BackgroundWorkNowInput {
     environmentId?: EnvironmentId,
     intent?: SideThreadOpenIntent,
   ) => void;
+  /** Opens a lone command's dialog; without it, Details shows the command. */
+  readonly onOpenCommand?: (item: ThreadStructure["turnItems"][number]) => void;
 }
 
 function backgroundWorkNowItem(
@@ -275,17 +278,18 @@ function backgroundWorkNowItem(
   forUser: boolean,
   resolve: MessageResolver,
 ): ThreadNowItem | null {
-  const { onOpenThread } = input;
+  const { onOpenThread, onOpenCommand, homePathDisplay = (text) => text } = input;
   const presentation = presentPendingBackgroundWork(input.tasks, resolve);
   if (presentation === null) return null;
   const rows = presentation.items.map((task) => {
-    const itemKey =
-      input.tasks.find((pending) => pending.taskId === task.taskId)?.nativeItemId ?? task.taskId;
+    const pending = input.tasks.find((candidate) => candidate.taskId === task.taskId);
+    const itemKey = pending?.nativeItemId ?? task.taskId;
     // Same key derivePendingBackgroundWork gives turn-item tasks; subagent items carry progress.
     const item = input.turnItems.findLast(
       (candidate) => (candidate.nativeItemRef?.nativeId || candidate.id) === itemKey,
     );
     const subagent = item?.type === "subagent" ? item : undefined;
+    const label = homePathDisplay(task.label);
     return {
       task,
       taskId: task.taskId,
@@ -293,16 +297,29 @@ function backgroundWorkNowItem(
       label:
         item?.type === "command_execution" && commandDisplayText(item.input) === task.label ? (
           <span className="font-mono in-data-[slot=popover-popup]:whitespace-pre-wrap">
-            {task.label}
+            {label}
           </span>
         ) : task.label.includes("\n") ? (
-          <span className="in-data-[slot=popover-popup]:whitespace-pre-wrap">{task.label}</span>
+          <span className="in-data-[slot=popover-popup]:whitespace-pre-wrap">{label}</span>
         ) : (
-          task.label
+          label
         ),
       activity: subagent?.progress?.replace(/\s+/gu, " ").trim() || null,
       startedAtMs: item?.startedAt ? DateTime.toEpochMillis(item.startedAt) : null,
       updatedAtMs: subagent ? DateTime.toEpochMillis(subagent.updatedAt) : 0,
+      command:
+        item?.type === "command_execution"
+          ? item
+          : task.kind === "command"
+            ? // Claude background tasks carry the Bash description, which is the command item's title.
+              input.turnItems.findLast(
+                (
+                  candidate,
+                ): candidate is Extract<typeof candidate, { type: "command_execution" }> =>
+                  candidate.type === "command_execution" &&
+                  (candidate.id === pending?.itemId || candidate.title === task.label),
+              )
+            : undefined,
     };
   });
   const [only] = rows.length === 1 ? rows : [];
@@ -310,6 +327,7 @@ function backgroundWorkNowItem(
     .filter((row) => row.activity)
     .toSorted((left, right) => right.updatedAtMs - left.updatedAtMs)[0];
   const isCommand = (row: (typeof rows)[number]) => row.task.kind !== "subagent";
+  const onlyCommand = only?.command;
   const startedAtMs = only?.startedAtMs ?? null;
   return {
     id: `${forUser ? "user-action" : "background-work"}:${input.threadId}`,
@@ -335,7 +353,7 @@ function backgroundWorkNowItem(
         )}
       </>
     ) : (
-      presentation.title
+      homePathDisplay(presentation.title)
     ),
     description: forUser ? (
       compactBackgroundWorkLabels(rows, resolve).map((row, index) => (
@@ -366,13 +384,20 @@ function backgroundWorkNowItem(
             className="tabular-nums"
           />
         )}
-        <BackgroundWorkDetailsTrigger
-          environmentId={input.environmentId}
-          threadId={input.threadId}
-          tasks={input.tasks}
-          turnItems={input.turnItems}
-          lineLabel={forUser ? undefined : only?.task.label}
-        />
+        {onlyCommand === undefined || onOpenCommand === undefined ? (
+          <BackgroundWorkDetailsTrigger
+            environmentId={input.environmentId}
+            threadId={input.threadId}
+            tasks={input.tasks}
+            turnItems={input.turnItems}
+            lineLabel={forUser ? undefined : only?.task.label}
+          />
+        ) : (
+          // The command dialog shows everything Details would, plus steps and live usage.
+          <InlineButton tone="muted" onClick={() => onOpenCommand(onlyCommand)}>
+            <T>Output</T>
+          </InlineButton>
+        )}
         {input.showStop ? (
           <InlineButton disabled={input.stopDisabled} onClick={() => void input.onStop()}>
             {input.stopping ? (

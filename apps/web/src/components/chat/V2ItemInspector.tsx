@@ -41,6 +41,7 @@ import { CommandOutputPanel, useCommandOutputStreaming } from "./CommandOutputPa
 import { resolveExternalWebLinkHref } from "./externalLinkContextMenu";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { ShellCommandBlock } from "./ShellCommandBlock";
+import { useHomePathDisplay } from "../../hooks/useHomePathDisplay";
 import type { TurnItemSource } from "./timelineRowContext";
 import {
   fileChangeInspectorPaths,
@@ -110,7 +111,9 @@ function StructuredValue({
   readonly language?: "typescript" | "html" | "json";
   readonly inline?: boolean;
 }) {
-  const text = typeof value === "string" ? value : JSON.stringify(value, null, 2);
+  const text = useHomePathDisplay()(
+    typeof value === "string" ? value : JSON.stringify(value, null, 2),
+  );
   if (!text) return null;
   const syntax = language ?? (highlightJson && isJsonToolText(text) ? "json" : undefined);
   const fallback = syntax === "json" ? jsonWithWrapPoints(text) : text;
@@ -140,7 +143,6 @@ function useFetchedTurnItem(
   source: TurnItemSource | undefined,
   skip = false,
 ) {
-  const gt = useGT();
   const wireItem = projectedItem.item;
   const fetches = !skip && turnItemNeedsDetailFetch(wireItem);
   const detail = useTurnItemDetail(
@@ -154,21 +156,19 @@ function useFetchedTurnItem(
       : null,
     source?.detail,
   );
+  const homePathDisplay = useHomePathDisplay();
   const fetchedItem = detail.data?.item;
   const item = fetchedItem?.type === wireItem.type ? fetchedItem : wireItem;
+  const outputText = turnItemOutputText(item);
   return {
     item,
     output: {
-      output: turnItemOutputText(item),
+      output: outputText === null ? null : homePathDisplay(outputText),
       images: turnItemOutputImages(item),
       environmentId,
       pending: item === wireItem && detail.isPending,
-      error:
-        item !== wireItem
-          ? null
-          : detail.data?.item === null
-            ? gt`Output is no longer available.`
-            : detail.error,
+      unavailable: item === wireItem && detail.data?.item === null,
+      error: item === wireItem ? detail.error : null,
       empty: fetches && item !== wireItem,
     },
   };
@@ -179,6 +179,7 @@ interface ToolOutputState {
   readonly images: ReturnType<typeof turnItemOutputImages>;
   readonly environmentId: EnvironmentId;
   readonly pending: boolean;
+  readonly unavailable: boolean;
   readonly error: string | null;
   readonly empty: boolean;
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
@@ -231,12 +232,15 @@ export function TurnItemDetailStatus(props: {
 }
 
 function ToolOutput(props: ToolOutputState) {
+  const gt = useGT();
   return props.output ? (
     <StructuredValue value={props.output} highlightJson />
   ) : props.pending ? (
     <div className="text-muted-foreground italic">
       <T>Loading output…</T>
     </div>
+  ) : props.unavailable ? (
+    <div className="text-muted-foreground italic">{gt`Output is no longer available.`}</div>
   ) : props.error ? (
     <div className="text-destructive">
       <T>
@@ -335,6 +339,7 @@ function ToolCallBody(
     readonly tool: Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>;
   },
 ) {
+  const homePathDisplay = useHomePathDisplay();
   const call = toolCallLines({ args: props.tool.input });
   return (
     <div className={cn("space-y-1.5", monoClassName)}>
@@ -350,7 +355,7 @@ function ToolCallBody(
                 {language ? (
                   <StructuredValue value={text} language={language} inline={inlineJson} />
                 ) : (
-                  text
+                  homePathDisplay(text)
                 )}
               </div>
             );
@@ -390,12 +395,15 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
     filePaths?.filePath != null && labelNamesFile(props.rowLabel ?? "", filePaths.filePath);
   const fileSearchFailure = item.type === "file_search" ? fileSearchFailureText(item) : null;
   const outputState = fetched.output;
+  const homePathDisplay = useHomePathDisplay();
+  const showsOutputStatus =
+    outputState.pending || outputState.unavailable || outputState.error !== null;
   return (
     <div
       className={cn("space-y-2 text-xs", item.type === "command_execution" && "pt-1")}
       data-v2-item-inspector={item.type}
     >
-      {item.type === "reasoning" && (item.text || outputState.pending || outputState.error) ? (
+      {item.type === "reasoning" && (item.text || showsOutputStatus) ? (
         <div className="space-y-1.5">
           {item.text ? (
             <div className="rounded-md border border-border/45 bg-muted/15 p-2 italic text-muted-foreground">
@@ -410,9 +418,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
               />
             </div>
           ) : null}
-          {outputState.pending || outputState.error ? (
-            <ToolOutput {...outputState} output={null} empty={false} />
-          ) : null}
+          {showsOutputStatus ? <ToolOutput {...outputState} output={null} empty={false} /> : null}
         </div>
       ) : null}
 
@@ -448,7 +454,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
           {filePaths.lines.length > 0 ? (
             <ul className={cn("space-y-1 text-foreground", monoClassName)}>
               {filePaths.lines.map(({ key, text }) => (
-                <li key={key}>{text}</li>
+                <li key={key}>{homePathDisplay(text)}</li>
               ))}
             </ul>
           ) : null}
@@ -456,7 +462,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
           {filePaths.filePath &&
           !(rowNamesFile && (showFileChangeCounts || props.onOpenToolDiff)) ? (
             <div className={cn("wrap-anywhere text-foreground", monoClassName)}>
-              {filePaths.filePath}
+              {homePathDisplay(filePaths.filePath)}
             </div>
           ) : null}
           {showFileChangeCounts || props.onOpenToolDiff ? (
@@ -498,7 +504,9 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
       ) : null}
 
       {item.type === "file_search" && fileSearchInspectorShowsPattern(item) ? (
-        <div className={cn("text-foreground/85", monoClassName)}>{item.pattern}</div>
+        <div className={cn("text-foreground/85", monoClassName)}>
+          {homePathDisplay(item.pattern ?? "")}
+        </div>
       ) : null}
 
       {item.type === "web_search" && item.patterns?.length ? (
@@ -507,7 +515,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
 
       {fileSearchFailure ? (
         <pre className={cn("max-h-80 overflow-auto text-destructive", monoClassName)}>
-          {fileSearchFailure}
+          {homePathDisplay(fileSearchFailure)}
         </pre>
       ) : item.type === "file_search" && item.results?.length ? (
         <FileSearchResults

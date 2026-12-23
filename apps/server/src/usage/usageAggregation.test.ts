@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 
 import {
   makeUsageDayFormatter,
@@ -37,6 +37,7 @@ function record(overrides: Partial<UsageRecord> = {}): UsageRecord {
     timestampMs: Date.parse("2026-08-07T04:05:13.944Z"),
     model: "claude-fable-5",
     sessionId: "session-a",
+    projectPath: "/home/dev/alpha",
     totals: {
       uncachedInputTokens: 100,
       cachedInputTokens: 1000,
@@ -141,7 +142,6 @@ describe("UsageAggregator", () => {
       const result = aggregator.finish();
       const expected = aggregate([{ ...copies[0]!, ...merged }]).buckets[0];
 
-      expect(result.duplicatesDropped).toBe(3);
       expect(result.buckets).toEqual([{ ...expected, sourcePath: "0.jsonl" }]);
     }
   });
@@ -231,27 +231,15 @@ describe("UsageAggregator", () => {
 });
 
 describe("makeUsageDayFormatter", () => {
-  it("labels a whole non-UTC day with as few Intl calls as a UTC day", () => {
+  it("reuses Intl results across a non-UTC day", () => {
     const dayStart = Date.UTC(2026, 9, 14);
     const timestamps = Array.from({ length: 96 }, (_, i) => dayStart + i * 15 * 60 * 1000 + 1000);
     const toDay = makeUsageDayFormatter("America/New_York");
-    const proto = Intl.DateTimeFormat.prototype;
-    const format = Object.getOwnPropertyDescriptor(proto, "format");
-    let calls = 0;
-    Object.defineProperty(proto, "format", {
-      configurable: true,
-      get(this: Intl.DateTimeFormat) {
-        calls++;
-        return format?.get?.call(this);
-      },
-    });
-    try {
-      const labels = timestamps.map(toDay);
-      expect(new Set(labels)).toEqual(new Set(["2026-10-13", "2026-10-14"]));
-      expect(calls).toBeLessThanOrEqual(8);
-    } finally {
-      if (format) Object.defineProperty(proto, "format", format);
-    }
+    using format = vi.spyOn(Intl.DateTimeFormat.prototype, "formatToParts");
+    const labels = timestamps.map(toDay);
+    expect(new Set(labels)).toEqual(new Set(["2026-10-13", "2026-10-14"]));
+    expect(format.mock.calls.length).toBeGreaterThan(0);
+    expect(format.mock.calls.length).toBeLessThanOrEqual(8);
   });
 
   it("keeps exact labels when a clock rollback crosses back over midnight", () => {
@@ -260,5 +248,117 @@ describe("makeUsageDayFormatter", () => {
     expect(toDay(Date.parse("2010-11-07T02:35:00Z"))).toBe("2010-11-06");
     expect(toDay(Date.parse("2010-11-07T02:00:00Z"))).toBe("2010-11-06");
     expect(toDay(Date.parse("2010-11-07T02:30:30Z"))).toBe("2010-11-07");
+  });
+});
+
+describe("project and session rollups", () => {
+  it("anchors a session to the directory it started in", () => {
+    // Claude rewrites cwd when the agent changes directory mid-session, and a subagent
+    // transcript (same session id, later records) may be read before the main one.
+    const later = Date.parse("2026-08-07T09:00:00.000Z");
+    const result = aggregate([
+      record({ sessionId: "s1", projectPath: "/home/dev/repo/web/src", timestampMs: later }),
+      record({ sessionId: "s1", projectPath: "/home/dev/repo" }),
+      record({ sessionId: "s1", projectPath: "/home/dev/repo/packages/api", timestampMs: later }),
+    ]);
+
+    expect(result.projects).toHaveLength(1);
+    expect(result.projects[0]?.projectPath).toBe("/home/dev/repo");
+    expect(result.projects[0]?.records).toBe(3);
+    expect(result.sessions[0]?.projectPath).toBe("/home/dev/repo");
+  });
+
+  it("rolls usage up by project, keyed per provider", () => {
+    const result = aggregate([
+      record({ projectPath: "/home/dev/alpha", sessionId: "s1" }),
+      record({ projectPath: "/home/dev/alpha", sessionId: "s2" }),
+      record({ projectPath: "/home/dev/beta", sessionId: "s3" }),
+    ]);
+
+    expect(result.projects).toHaveLength(2);
+    const alpha = result.projects.find((row) => row.projectPath === "/home/dev/alpha");
+    expect(alpha?.records).toBe(2);
+    expect(alpha?.sessions).toBe(2);
+    // Every axis folds the same records, so project cost totals to bucket cost.
+    const bucketCost = result.buckets.reduce((sum, row) => sum + row.costUsd, 0);
+    const projectCost = result.projects.reduce((sum, row) => sum + row.costUsd, 0);
+    expect(projectCost).toBeCloseTo(bucketCost, 10);
+  });
+
+  it("rolls usage up by session, spanning days and models", () => {
+    const result = aggregate([
+      record({
+        sessionId: "long",
+        model: "claude-fable-5",
+        timestampMs: Date.parse("2026-08-05T10:00:00.000Z"),
+      }),
+      record({
+        sessionId: "long",
+        model: "claude-opus-5",
+        timestampMs: Date.parse("2026-08-07T10:00:00.000Z"),
+      }),
+      // Out of order on purpose: the span must widen from both ends.
+      record({
+        sessionId: "long",
+        model: "claude-fable-5",
+        timestampMs: Date.parse("2026-08-03T10:00:00.000Z"),
+      }),
+    ]);
+
+    expect(result.sessions).toHaveLength(1);
+    const session = result.sessions[0];
+    expect(session?.records).toBe(3);
+    expect(session?.models).toEqual(["claude-fable-5", "claude-opus-5"]);
+    expect(session?.firstDay).toBe("2026-08-03");
+    expect(session?.lastDay).toBe("2026-08-07");
+  });
+
+  it("rolls pre-aggregated files up like their records", () => {
+    const records = [
+      record({ sessionId: "s1", projectPath: "/home/dev/repo" }),
+      record({ sessionId: "s1", projectPath: "/home/dev/repo/web", model: "unpriced-model" }),
+      record({
+        sessionId: "s2",
+        projectPath: "/home/dev/beta",
+        timestampMs: Date.parse("2026-08-09T10:00:00.000Z"),
+      }),
+    ];
+    const aggregator = new UsageAggregator({
+      timeZone: "UTC",
+      sinceDay: "2026-08-01",
+      untilDay: "2026-08-31",
+      rates,
+    });
+    for (const bucket of preAggregateFileRecords(records, { timeZone: "UTC", rates }).buckets) {
+      aggregator.addPreAggregated(bucket);
+    }
+    const { projects, sessions } = aggregate(records);
+    expect(aggregator.finish()).toMatchObject({ projects, sessions });
+    expect(projects.map((row) => row.projectPath).toSorted()).toEqual([
+      "/home/dev/beta",
+      "/home/dev/repo",
+    ]);
+  });
+
+  it("keeps records with no declared project in their own row", () => {
+    const result = aggregate([
+      record({ sessionId: "s0", projectPath: "" }),
+      record({ sessionId: "s1", projectPath: "/home/dev/a" }),
+    ]);
+
+    expect(result.projects.map((row) => row.projectPath).toSorted()).toEqual(["", "/home/dev/a"]);
+  });
+
+  it("excludes duplicate and out-of-window records from every axis", () => {
+    const result = aggregate([
+      record({ dedupeKey: "dup", sessionId: "s1" }),
+      record({ dedupeKey: "dup", sessionId: "s1" }),
+      record({ sessionId: "s2", timestampMs: Date.parse("2026-09-15T10:00:00.000Z") }),
+    ]);
+
+    // The dropped duplicate is counted once and the out-of-window record never
+    // appears, so no session row exists for it.
+    expect(result.sessions.map((row) => row.sessionId)).toEqual(["s1"]);
+    expect(result.sessions[0]?.records).toBe(1);
   });
 });

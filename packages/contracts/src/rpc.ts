@@ -131,6 +131,13 @@ import {
   WorkspaceTaskFolderResult,
 } from "./workspaceFolders.ts";
 import {
+  ContainerAgentError,
+  ContainerAgentsApproveInput,
+  ContainerAgentsListInput,
+  ContainerAgentsListResult,
+  ContainerAgentsSaveSecretsInput,
+} from "./containerAgents.ts";
+import {
   AgentSessionImportInput,
   AgentSessionImportProjectChangedError,
   AgentSessionImportProjectNotFoundError,
@@ -429,6 +436,10 @@ import {
   ServerProcessResourceHistoryResult,
   ServerSignalProcessInput,
   ServerSignalProcessResult,
+  ServerSetTelemetryTierInput,
+  ServerReportClientErrorInput,
+  ServerTelemetryStatus,
+  TelemetryLockedError,
   ServerUpsertKeybindingInput,
   ServerUpsertKeybindingResult,
 } from "./server.ts";
@@ -444,7 +455,41 @@ import {
   ProviderConsumeResetCreditInput,
   ProviderConsumeResetCreditResult,
 } from "./providerUsageLimits.ts";
-import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
+import {
+  PushIssueWidgetTokenInput,
+  PushIssueWidgetTokenResult,
+  PushRegisterTokenInput,
+  PushRegisterTokenResult,
+  PushRegistrationError,
+  PushUnregisterTokenInput,
+  PushUnregisterTokenResult,
+} from "./push.ts";
+import {
+  ChatGptConnectorError,
+  ChatGptConversationDetail,
+  ChatGptConversationPage,
+  ChatGptGetConversationInput,
+  ChatGptListConversationsInput,
+  ChatGptOverview,
+  ChatGptSearchInput,
+  ChatGptSearchResults,
+  ChatGptSendEvent,
+  ChatGptSendInput,
+} from "./chatgpt.ts";
+import {
+  ThreadUsageCost,
+  ThreadUsageCostInput,
+  TurnUsage,
+  TurnUsageInput,
+  UsagePricing,
+  UsageReadError,
+  UsageSummary,
+  UsageSummaryInput,
+  UsageWeeksReport,
+  UsageWeekSlots,
+  UsageWeekSlotsInput,
+} from "./usage.ts";
+import { AgentActivitySnapshot } from "./agentActivity.ts";
 import {
   StorageCleanupReport,
   DatabaseReclaimError,
@@ -560,6 +605,9 @@ export const WS_METHODS = {
   workspaceAddTaskFolderRepository: "workspace.addTaskFolderRepository",
   workspaceLayoutCommands: "workspace.layoutCommands",
   workspaceApproveLayoutCommands: "workspace.approveLayoutCommands",
+  containerAgentsList: "containerAgents.list",
+  containerAgentsApprove: "containerAgents.approve",
+  containerAgentsSaveSecrets: "containerAgents.saveSecrets",
   filesystemGetMetadata: "filesystem.getMetadata",
   agentSessionsScan: "agentSessions.scan",
   agentSessionsImport: "agentSessions.import",
@@ -696,12 +744,29 @@ export const WS_METHODS = {
   serverGetResourceTelemetryHistory: "server.getResourceTelemetryHistory",
   serverRetryResourceTelemetry: "server.retryResourceTelemetry",
   serverCheckOtlpEndpoint: "server.checkOtlpEndpoint",
+  serverSetTelemetryTier: "server.setTelemetryTier",
+  serverReportClientError: "server.reportClientError",
   serverListTextGeneratorModels: "server.listTextGeneratorModels",
   serverPrepareTriage: "server.prepareTriage",
   serverSignalProcess: "server.signalProcess",
   serverReportClientActivity: "server.reportClientActivity",
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
+  serverGetThreadUsageCost: "server.getThreadUsageCost",
+  serverGetTurnUsage: "server.getTurnUsage",
+  serverGetUsageWeeks: "server.getUsageWeeks",
+  serverGetUsageWeekSlots: "server.getUsageWeekSlots",
+
+  // Self-hosted push notification methods
+  pushRegisterToken: "push.registerToken",
+  pushUnregisterToken: "push.unregisterToken",
+  pushIssueWidgetToken: "push.issueWidgetToken",
+
+  chatgptGetOverview: "chatgpt.getOverview",
+  chatgptListConversations: "chatgpt.listConversations",
+  chatgptGetConversation: "chatgpt.getConversation",
+  chatgptSearch: "chatgpt.search",
+  chatgptSend: "chatgpt.send",
 
   workflowsSubscribe: "workflows.subscribe",
   workflowsCounts: "workflows.counts",
@@ -816,6 +881,7 @@ export const WS_METHODS = {
   subscribeServerLifecycle: "subscribeServerLifecycle",
   subscribeAuthAccess: "subscribeAuthAccess",
   subscribeResourceTelemetry: "subscribeResourceTelemetry",
+  subscribeAgentActivity: "subscribeAgentActivity",
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -1328,6 +1394,19 @@ const WsServerRetryResourceTelemetryRpc = Rpc.make(WS_METHODS.serverRetryResourc
 const WsServerCheckOtlpEndpointRpc = Rpc.make(WS_METHODS.serverCheckOtlpEndpoint, {
   payload: OtlpEndpointCheckInput,
   success: OtlpEndpointCheckResult,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsServerSetTelemetryTierRpc = Rpc.make(WS_METHODS.serverSetTelemetryTier, {
+  payload: ServerSetTelemetryTierInput,
+  success: ServerTelemetryStatus,
+  error: Schema.Union([TelemetryLockedError, ServerSettingsError, EnvironmentAuthorizationError]),
+});
+
+/** Answers whether the report was queued; false below Full or when throttled. */
+const WsServerReportClientErrorRpc = Rpc.make(WS_METHODS.serverReportClientError, {
+  payload: ServerReportClientErrorInput,
+  success: Schema.Boolean,
   error: EnvironmentAuthorizationError,
 });
 
@@ -1946,6 +2025,24 @@ const WsWorkspaceApproveLayoutCommandsRpc = Rpc.make(WS_METHODS.workspaceApprove
   error: Schema.Union([TaskFolderError, EnvironmentAuthorizationError]),
 });
 
+const WsContainerAgentsListRpc = Rpc.make(WS_METHODS.containerAgentsList, {
+  payload: ContainerAgentsListInput,
+  success: ContainerAgentsListResult,
+  error: Schema.Union([ContainerAgentError, EnvironmentAuthorizationError]),
+});
+
+const WsContainerAgentsSaveSecretsRpc = Rpc.make(WS_METHODS.containerAgentsSaveSecrets, {
+  payload: ContainerAgentsSaveSecretsInput,
+  success: ContainerAgentsListResult,
+  error: Schema.Union([ContainerAgentError, EnvironmentAuthorizationError]),
+});
+
+const WsContainerAgentsApproveRpc = Rpc.make(WS_METHODS.containerAgentsApprove, {
+  payload: ContainerAgentsApproveInput,
+  success: ContainerAgentsListResult,
+  error: Schema.Union([ContainerAgentError, EnvironmentAuthorizationError]),
+});
+
 const WsAgentSessionsScanRpc = Rpc.make(WS_METHODS.agentSessionsScan, {
   payload: AgentSessionScanInput,
   success: AgentSessionScanResult,
@@ -2477,6 +2574,15 @@ const WsOrchestrationV2GetWorkflowScriptRpc = Rpc.make(
   },
 );
 
+const WsOrchestrationV2GetBackgroundCommandOutputRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.getBackgroundCommandOutput,
+  {
+    payload: OrchestrationV2RpcSchemas.getBackgroundCommandOutput.input,
+    success: OrchestrationV2RpcSchemas.getBackgroundCommandOutput.output,
+    error: Schema.Union([OrchestrationV2GetThreadProjectionError, EnvironmentAuthorizationError]),
+  },
+);
+
 const WsOrchestrationV2GetNativeChildWorkRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.getNativeChildWork,
   {
@@ -2771,6 +2877,89 @@ const WsSubscribeResourceTelemetryRpc = Rpc.make(WS_METHODS.subscribeResourceTel
   stream: true,
 });
 
+/** Running and warm threads with their process trees, re-sampled every few seconds. */
+const WsSubscribeAgentActivityRpc = Rpc.make(WS_METHODS.subscribeAgentActivity, {
+  payload: Schema.Struct({}),
+  success: AgentActivitySnapshot,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+/** Cost of one thread's current provider session. Null when it has no transcript. */
+const WsServerGetThreadUsageCostRpc = Rpc.make(WS_METHODS.serverGetThreadUsageCost, {
+  payload: ThreadUsageCostInput,
+  success: Schema.NullOr(ThreadUsageCost),
+  error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
+});
+
+/** Cost of one turn of a thread. Null when no transcript here covers it. */
+const WsServerGetTurnUsageRpc = Rpc.make(WS_METHODS.serverGetTurnUsage, {
+  payload: TurnUsageInput,
+  success: Schema.NullOr(TurnUsage),
+  error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
+});
+
+const WsServerGetUsageWeekSlotsRpc = Rpc.make(WS_METHODS.serverGetUsageWeekSlots, {
+  payload: UsageWeekSlotsInput,
+  success: UsageWeekSlots,
+  error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
+});
+
+const WsServerGetUsageWeeksRpc = Rpc.make(WS_METHODS.serverGetUsageWeeks, {
+  payload: Schema.Struct({}),
+  success: UsageWeeksReport,
+  error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
+});
+
+/** ChatGPT connector: accounts + sync status in one call for the landing view. */
+const WsChatgptGetOverviewRpc = Rpc.make(WS_METHODS.chatgptGetOverview, {
+  success: ChatGptOverview,
+  error: Schema.Union([EnvironmentAuthorizationError, ChatGptConnectorError]),
+});
+
+const WsChatgptListConversationsRpc = Rpc.make(WS_METHODS.chatgptListConversations, {
+  payload: ChatGptListConversationsInput,
+  success: ChatGptConversationPage,
+  error: Schema.Union([EnvironmentAuthorizationError, ChatGptConnectorError]),
+});
+
+const WsChatgptGetConversationRpc = Rpc.make(WS_METHODS.chatgptGetConversation, {
+  payload: ChatGptGetConversationInput,
+  success: ChatGptConversationDetail,
+  error: Schema.Union([EnvironmentAuthorizationError, ChatGptConnectorError]),
+});
+
+const WsChatgptSearchRpc = Rpc.make(WS_METHODS.chatgptSearch, {
+  payload: ChatGptSearchInput,
+  success: ChatGptSearchResults,
+  error: Schema.Union([EnvironmentAuthorizationError, ChatGptConnectorError]),
+});
+
+const WsChatgptSendRpc = Rpc.make(WS_METHODS.chatgptSend, {
+  payload: ChatGptSendInput,
+  success: ChatGptSendEvent,
+  error: Schema.Union([EnvironmentAuthorizationError, ChatGptConnectorError]),
+  stream: true,
+});
+
+const WsPushRegisterTokenRpc = Rpc.make(WS_METHODS.pushRegisterToken, {
+  payload: PushRegisterTokenInput,
+  success: PushRegisterTokenResult,
+  error: Schema.Union([PushRegistrationError, EnvironmentAuthorizationError]),
+});
+
+const WsPushUnregisterTokenRpc = Rpc.make(WS_METHODS.pushUnregisterToken, {
+  payload: PushUnregisterTokenInput,
+  success: PushUnregisterTokenResult,
+  error: Schema.Union([PushRegistrationError, EnvironmentAuthorizationError]),
+});
+
+const WsPushIssueWidgetTokenRpc = Rpc.make(WS_METHODS.pushIssueWidgetToken, {
+  payload: PushIssueWidgetTokenInput,
+  success: PushIssueWidgetTokenResult,
+  error: Schema.Union([PushRegistrationError, EnvironmentAuthorizationError]),
+});
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "t3/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -2861,6 +3050,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetResourceTelemetryHistoryRpc,
   WsServerRetryResourceTelemetryRpc,
   WsServerCheckOtlpEndpointRpc,
+  WsServerSetTelemetryTierRpc,
+  WsServerReportClientErrorRpc,
   WsServerListTextGeneratorModelsRpc,
   WsServerPrepareTriageRpc,
   WsServerGetUsageSummaryRpc,
@@ -2962,6 +3153,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsWorkspaceAddTaskFolderRepositoryRpc,
   WsWorkspaceLayoutCommandsRpc,
   WsWorkspaceApproveLayoutCommandsRpc,
+  WsContainerAgentsListRpc,
+  WsContainerAgentsApproveRpc,
+  WsContainerAgentsSaveSecretsRpc,
   WsFilesystemGetMetadataRpc,
   WsAgentSessionsScanRpc,
   WsAgentSessionsImportRpc,
@@ -3035,12 +3229,14 @@ export const WsRpcGroup = RpcGroup.make(
   WsSubscribeServerLifecycleRpc,
   WsSubscribeAuthAccessRpc,
   WsSubscribeResourceTelemetryRpc,
+  WsSubscribeAgentActivityRpc,
   WsOrchestrationV2DispatchCommandRpc,
   WsOrchestrationV2GetWorkflowScriptRpc,
   WsOrchestrationV2GetNativeChildWorkRpc,
   WsOrchestrationV2StopWorkflowRpc,
   WsOrchestrationV2ForceStopThreadRpc,
   WsOrchestrationV2GetTurnItemRpc,
+  WsOrchestrationV2GetBackgroundCommandOutputRpc,
   WsOrchestrationV2GetTurnDiffRpc,
   WsOrchestrationV2GetFullThreadDiffRpc,
   WsOrchestrationV2SearchThreadsRpc,
@@ -3056,6 +3252,18 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2LaunchThreadRpc,
   WsOrchestrationV2SubscribeShellRpc,
   WsOrchestrationV2SubscribeThreadRpc,
+  WsServerGetThreadUsageCostRpc,
+  WsServerGetTurnUsageRpc,
+  WsServerGetUsageWeeksRpc,
+  WsServerGetUsageWeekSlotsRpc,
+  WsPushRegisterTokenRpc,
+  WsPushUnregisterTokenRpc,
+  WsPushIssueWidgetTokenRpc,
+  WsChatgptGetOverviewRpc,
+  WsChatgptListConversationsRpc,
+  WsChatgptGetConversationRpc,
+  WsChatgptSearchRpc,
+  WsChatgptSendRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
 ).middleware(RpcScopeAuthorization);

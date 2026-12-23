@@ -63,15 +63,18 @@ describe("thread details items", () => {
       "tasks",
       "usage",
       "context",
+      "sessionCost",
       "machineLoad",
       "environment",
       "workspace",
       "openIn",
+      "memory",
       "scripts",
       "branch",
       "git",
       "repositories",
       "servers",
+      "processes",
       "automations",
     ]);
   });

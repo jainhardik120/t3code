@@ -2,7 +2,9 @@ import {
   USAGE_MERGE_COMPATIBLE_SINCE,
   type EnvironmentId,
   type UsageBucket,
+  type UsageProjectBucket,
   type UsageProviderKind,
+  type UsageSessionBucket,
   type UsageSource,
   type UsageSourceFingerprint,
   type UsageSummary,
@@ -129,6 +131,43 @@ export interface UsageContractMismatch {
   readonly contractVersion: number;
 }
 
+export interface ProjectTotals {
+  readonly projectPath: string;
+  readonly costUsd: number;
+  readonly totalTokens: number;
+  readonly records: number;
+  readonly sessions: number;
+  readonly costShare: number;
+  /**
+   * Split per harness so the table can column them like the day view. A project
+   * worked on with both CLIs is one row, not one per provider.
+   */
+  readonly byProvider: ReadonlyMap<UsageProviderKind, { costUsd: number; totalTokens: number }>;
+  readonly firstDay: string;
+  readonly lastDay: string;
+}
+
+export interface SessionTotals {
+  readonly sessionId: string;
+  readonly projectPath: string;
+  readonly provider: UsageProviderKind;
+  readonly models: readonly string[];
+  readonly costUsd: number;
+  readonly totalTokens: number;
+  readonly records: number;
+  readonly costShare: number;
+  readonly firstDay: string;
+  readonly lastDay: string;
+  /**
+   * Thread this session drove, and the environment that owns it. Both are
+   * needed to build a link: a thread id only resolves on its own environment.
+   * Null for sessions started outside T3 Code.
+   */
+  readonly threadId: string | null;
+  readonly threadTitle: string | null;
+  readonly environmentId: EnvironmentId | null;
+}
+
 export interface MergedUsage {
   readonly costUsd: number;
   readonly uncachedInputTokens: number;
@@ -141,6 +180,8 @@ export interface MergedUsage {
   readonly sessions: number;
   readonly providers: readonly ProviderTotals[];
   readonly models: readonly ModelTotals[];
+  readonly projects: readonly ProjectTotals[];
+  readonly sessionTotals: readonly SessionTotals[];
   readonly daily: readonly DailyTotals[];
   readonly hourly: readonly HourlyTotals[];
   readonly costQuality: CostQuality;
@@ -294,6 +335,8 @@ function ownedContribution(
   sourceKey: (fingerprint: UsageSourceFingerprint) => string,
 ): {
   readonly buckets: readonly UsageBucket[];
+  readonly projects: readonly UsageProjectBucket[];
+  readonly sessionBuckets: readonly UsageSessionBucket[];
   readonly sessionsByProvider: ReadonlyMap<UsageProviderKind, number>;
 } {
   const ownedProviders = new Set<UsageProviderKind>();
@@ -324,8 +367,28 @@ function ownedContribution(
           ? ownedProviders.has(bucket.provider)
           : ownedSources.has(`${bucket.provider}\u0000${bucket.sourcePath}`)),
     ),
+    // The rollups carry no source path, so provider ownership is the finest
+    // filter available; it still drops a directory claimed by another
+    // environment, which is what the duplicate pass exists to do.
+    projects: (environment.summary.projects ?? []).filter((project) =>
+      ownedProviders.has(project.provider),
+    ),
+    sessionBuckets: (environment.summary.sessions ?? []).filter((session) =>
+      ownedProviders.has(session.provider),
+    ),
     sessionsByProvider,
   };
+}
+
+/** Token total for any row carrying `UsageTokenTotals`. */
+function rowTokens(row: { readonly totals: UsageTokenTotals }): number {
+  // reasoningTokens is a subset of outputTokens and must not be added again.
+  return (
+    row.totals.uncachedInputTokens +
+    row.totals.cachedInputTokens +
+    row.totals.cacheCreationTokens +
+    row.totals.outputTokens
+  );
 }
 
 function bucketTokens(bucket: UsageBucket): number {
@@ -365,6 +428,8 @@ const EMPTY_MERGED: MergedUsage = {
   },
   categoryCost: { input: 0, cacheRead: 0, cacheWrite: 0, output: 0, unsplit: 0 },
   speedCost: { standard: 0, fast: 0, ultrafast: 0, premium: 0 },
+  projects: [],
+  sessionTotals: [],
   duplicateSources: [],
   contributingEnvironments: [],
   contractMismatches: [],
@@ -455,10 +520,44 @@ export function mergeUsage(
       byProvider: Map<UsageProviderKind, { costUsd: number; totalTokens: number }>;
     }
   >();
+  const projectAccumulator = new Map<
+    string,
+    {
+      projectPath: string;
+      costUsd: number;
+      totalTokens: number;
+      records: number;
+      sessions: number;
+      byProvider: Map<UsageProviderKind, { costUsd: number; totalTokens: number }>;
+      firstDay: string;
+      lastDay: string;
+    }
+  >();
+  const sessionAccumulator = new Map<
+    string,
+    {
+      projectPath: string;
+      provider: UsageProviderKind;
+      models: Set<string>;
+      costUsd: number;
+      totalTokens: number;
+      records: number;
+      firstDay: string;
+      lastDay: string;
+      threadId: string | null;
+      threadTitle: string | null;
+      environmentId: EnvironmentId | null;
+    }
+  >();
   const contributingEnvironments: EnvironmentId[] = [];
 
   for (const environment of current) {
-    const { buckets, sessionsByProvider } = ownedContribution(
+    const {
+      buckets,
+      projects: environmentProjects,
+      sessionBuckets,
+      sessionsByProvider,
+    } = ownedContribution(
       environment,
       ownerScanByFingerprint,
       supplementalBucketsByEnvironment.get(environment.environmentId) ?? new Set(),
@@ -581,6 +680,73 @@ export function mergeUsage(
         hourlyAccumulator.set(bucket.hourStart, hour);
       }
     }
+
+    // Environments on different machines can report the same path, and those merge: fingerprint
+    // claiming already removed the same directory read twice.
+    for (const project of environmentProjects) {
+      const tokens = rowTokens(project);
+      let existing = projectAccumulator.get(project.projectPath);
+      if (existing === undefined) {
+        existing = {
+          projectPath: project.projectPath,
+          costUsd: 0,
+          totalTokens: 0,
+          records: 0,
+          sessions: 0,
+          byProvider: new Map<UsageProviderKind, { costUsd: number; totalTokens: number }>(),
+          firstDay: project.firstDay,
+          lastDay: project.lastDay,
+        };
+        projectAccumulator.set(project.projectPath, existing);
+      }
+      existing.costUsd += project.costUsd;
+      existing.totalTokens += tokens;
+      existing.records += project.records;
+      existing.sessions += project.sessions;
+      const perProvider = existing.byProvider.get(project.provider) ?? {
+        costUsd: 0,
+        totalTokens: 0,
+      };
+      perProvider.costUsd += project.costUsd;
+      perProvider.totalTokens += tokens;
+      existing.byProvider.set(project.provider, perProvider);
+      if (project.firstDay < existing.firstDay) existing.firstDay = project.firstDay;
+      if (project.lastDay > existing.lastDay) existing.lastDay = project.lastDay;
+    }
+
+    for (const session of sessionBuckets) {
+      const existing = sessionAccumulator.get(session.sessionId);
+      if (existing === undefined) {
+        sessionAccumulator.set(session.sessionId, {
+          projectPath: session.projectPath,
+          provider: session.provider,
+          models: new Set(session.models),
+          costUsd: session.costUsd,
+          totalTokens: rowTokens(session),
+          records: session.records,
+          firstDay: session.firstDay,
+          lastDay: session.lastDay,
+          threadId: session.threadId,
+          threadTitle: session.threadTitle,
+          // Only meaningful paired with the thread id it came from.
+          environmentId: session.threadId === null ? null : environment.environmentId,
+        });
+        continue;
+      }
+      existing.costUsd += session.costUsd;
+      existing.totalTokens += rowTokens(session);
+      existing.records += session.records;
+      for (const model of session.models) existing.models.add(model);
+      if (session.firstDay < existing.firstDay) existing.firstDay = session.firstDay;
+      if (session.lastDay > existing.lastDay) existing.lastDay = session.lastDay;
+      // First environment to claim the thread keeps it; a second one linking the
+      // same session would be the same thread reported twice.
+      if (existing.threadId === null && session.threadId !== null) {
+        existing.threadId = session.threadId;
+        existing.threadTitle = session.threadTitle;
+        existing.environmentId = environment.environmentId;
+      }
+    }
   }
 
   const totalTokens = uncachedInputTokens + cachedInputTokens + cacheCreationTokens + outputTokens;
@@ -612,6 +778,38 @@ export function mergeUsage(
     }))
     .sort((a, b) => b.costUsd - a.costUsd || b.totalTokens - a.totalTokens);
 
+  const projects: ProjectTotals[] = [...projectAccumulator.values()]
+    .map((totals) => ({
+      projectPath: totals.projectPath,
+      byProvider: totals.byProvider,
+      costUsd: totals.costUsd,
+      totalTokens: totals.totalTokens,
+      records: totals.records,
+      sessions: totals.sessions,
+      costShare: costUsd === 0 ? 0 : totals.costUsd / costUsd,
+      firstDay: totals.firstDay,
+      lastDay: totals.lastDay,
+    }))
+    .sort((a, b) => b.costUsd - a.costUsd || b.totalTokens - a.totalTokens);
+
+  const sessionTotals: SessionTotals[] = [...sessionAccumulator.entries()]
+    .map(([sessionId, totals]) => ({
+      sessionId,
+      projectPath: totals.projectPath,
+      provider: totals.provider,
+      models: [...totals.models].sort(),
+      costUsd: totals.costUsd,
+      totalTokens: totals.totalTokens,
+      records: totals.records,
+      costShare: costUsd === 0 ? 0 : totals.costUsd / costUsd,
+      firstDay: totals.firstDay,
+      lastDay: totals.lastDay,
+      threadId: totals.threadId,
+      threadTitle: totals.threadTitle,
+      environmentId: totals.environmentId,
+    }))
+    .sort((a, b) => b.costUsd - a.costUsd || b.totalTokens - a.totalTokens);
+
   const daily: DailyTotals[] = [...dailyAccumulator.entries()]
     .map(([day, totals]) => ({
       day,
@@ -637,6 +835,8 @@ export function mergeUsage(
     sessions,
     providers,
     models,
+    projects,
+    sessionTotals,
     daily,
     hourly,
     costQuality: {

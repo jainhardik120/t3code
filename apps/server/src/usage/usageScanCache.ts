@@ -10,7 +10,9 @@ import { CLAUDE_SYNTHETIC_MODEL } from "../provider/Drivers/claudeUsage.ts";
 import { mergeUsageCopies } from "./usageAggregation.ts";
 import { GUARD_LENGTH, type TranscriptParsePosition } from "./usageTranscriptReader.ts";
 
-const USAGE_SCAN_CACHE_VERSION = 21 as const;
+const USAGE_SCAN_CACHE_VERSION = 22 as const;
+// The fork's own v11 also carried project paths, where later versions keep 1h cache writes.
+const FORK_PROJECT_PATH_VERSION = 11;
 const SPEED_COMPATIBLE_SINCE_VERSION = 4;
 
 /**
@@ -18,9 +20,12 @@ const SPEED_COMPATIBLE_SINCE_VERSION = 4;
  * replace it, dropping saved usage for deleted transcripts. Separate files keep
  * the newer one; older files are removed once it is saved.
  */
-export const SCAN_CACHE_FILE_NAME = "usage-scan-cache-v21.json";
+export const SCAN_CACHE_FILE_NAME = "usage-scan-cache-v22.json";
 /** Older versions that saved a `.changes` file next to their snapshot. */
-export const LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES = ["usage-scan-cache-v20.json"] as const;
+export const LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES = [
+  "usage-scan-cache-v21.json",
+  "usage-scan-cache-v20.json",
+] as const;
 export const LEGACY_SCAN_CACHE_FILE_NAMES = [
   ...LEGACY_SCAN_CACHE_FILE_NAMES_WITH_CHANGES,
   "usage-scan-cache-v19.json",
@@ -73,6 +78,7 @@ type SerializedRecord = readonly [
   unresolvedServiceTierTurnId?: string | null,
   cacheCreation1hTokens?: number,
   modelCalls?: number,
+  projectIndex?: number,
 ];
 
 interface SerializedFile {
@@ -92,21 +98,32 @@ interface SerializedFile {
 
 interface SerializedCache {
   readonly grokTurnFallback?: boolean;
+  readonly piCacheWrite1h?: boolean;
   readonly version: number;
   readonly models: readonly string[];
   readonly sessions: readonly string[];
+  readonly projects?: readonly string[];
   readonly files: Readonly<Record<string, SerializedFile>>;
 }
 
 interface InternTables {
   readonly models: string[];
   readonly sessions: string[];
+  readonly projects: string[];
   readonly modelIndex: Map<string, number>;
   readonly sessionIndex: Map<string, number>;
+  readonly projectIndex: Map<string, number>;
 }
 
 function makeInternTables(): InternTables {
-  return { models: [], sessions: [], modelIndex: new Map(), sessionIndex: new Map() };
+  return {
+    models: [],
+    sessions: [],
+    projects: [],
+    modelIndex: new Map(),
+    sessionIndex: new Map(),
+    projectIndex: new Map(),
+  };
 }
 
 function intern(table: string[], index: Map<string, number>, value: string): number {
@@ -134,17 +151,24 @@ function serializeFile(entry: CachedFile, tables: InternTables): SerializedFile 
     record.rateModel === undefined
       ? null
       : intern(tables.models, tables.modelIndex, record.rateModel),
-    ...(record.modelCalls !== undefined && record.modelCalls > 1
+    ...(record.projectPath !== undefined
       ? ([
           record.unresolvedServiceTierTurnId ?? null,
           record.cacheCreation1hTokens ?? 0,
-          record.modelCalls,
+          record.modelCalls ?? 1,
+          intern(tables.projects, tables.projectIndex, record.projectPath),
         ] as const)
-      : record.cacheCreation1hTokens !== undefined
-        ? ([record.unresolvedServiceTierTurnId ?? null, record.cacheCreation1hTokens] as const)
-        : record.unresolvedServiceTierTurnId !== undefined
-          ? ([record.unresolvedServiceTierTurnId] as const)
-          : ([] as const)),
+      : record.modelCalls !== undefined && record.modelCalls > 1
+        ? ([
+            record.unresolvedServiceTierTurnId ?? null,
+            record.cacheCreation1hTokens ?? 0,
+            record.modelCalls,
+          ] as const)
+        : record.cacheCreation1hTokens !== undefined
+          ? ([record.unresolvedServiceTierTurnId ?? null, record.cacheCreation1hTokens] as const)
+          : record.unresolvedServiceTierTurnId !== undefined
+            ? ([record.unresolvedServiceTierTurnId] as const)
+            : ([] as const)),
   ];
   return {
     s: entry.size,
@@ -178,8 +202,10 @@ export function makeScanCacheWriter(): (
       ...extra,
       version: USAGE_SCAN_CACHE_VERSION,
       grokTurnFallback: true,
+      piCacheWrite1h: true,
       models: tables.models,
       sessions: tables.sessions,
+      projects: tables.projects,
     });
     yield `},${tail.slice(1)}`;
   }
@@ -187,33 +213,68 @@ export function makeScanCacheWriter(): (
   return (cache, extra) => encode([...cache], extra);
 }
 
+type PathRange = [start: number, count: number];
+const isPathOrder = Schema.is(Schema.Array(Schema.Tuple([Schema.Int, Schema.Int])));
+
+function rowCount(entry: CachedFile) {
+  return 1 + entry.records.length + entry.tailRecords.length + entry.malformedRecords.length;
+}
+
 /**
- * Entries changed since the base snapshot, or undefined when the base must be rewritten: file
- * order carries dedupe precedence, so only appended paths are allowed, and large deltas compact.
+ * File order carries dedupe precedence, so a changes file saves it as ranges over the base paths
+ * followed by the paths the changes add. A path in no range was removed.
  */
-export function scanCacheBase(id: string, files: ScanCache) {
-  const paths = [...files.keys()];
+export function scanCacheBase(id: string, files: ScanCache, paths = [...files.keys()]) {
+  const indexes = new Map(paths.map((path, index) => [path, index]));
   const entries = new WeakSet(files.values());
+  let baseRows = 0;
+  for (const entry of files.values()) baseRows += rowCount(entry);
   return {
     id,
-    changes(current: ScanCache): ScanCache | undefined {
+    /** Undefined when the base must be rewritten: a quarter of either side is new or obsolete. */
+    changes(current: ScanCache) {
       const changes: ScanCache = new Map();
-      let index = 0;
+      const order: PathRange[] = [];
+      let next = indexes.size;
       let totalRows = 0;
-      let changedRows = 0;
+      let unchangedRows = 0;
       for (const [path, entry] of current) {
-        if (index < paths.length && paths[index] !== path) return undefined;
-        index += 1;
-        const rows =
-          1 + entry.records.length + entry.tailRecords.length + entry.malformedRecords.length;
+        const baseIndex = indexes.get(path);
+        const index = baseIndex ?? next++;
+        const last = order.at(-1);
+        if (last !== undefined && last[0] + last[1] === index) last[1] += 1;
+        else order.push([index, 1]);
+        const rows = rowCount(entry);
         totalRows += rows;
-        if (!entries.has(entry)) {
-          changedRows += rows;
-          changes.set(path, entry);
+        if (baseIndex !== undefined && entries.has(entry)) unchangedRows += rows;
+        else changes.set(path, entry);
+      }
+      if (
+        (totalRows - unchangedRows) * 4 >= totalRows ||
+        (baseRows - unchangedRows) * 4 >= baseRows
+      ) {
+        return undefined;
+      }
+      const appendOnly = order.length === 1 && current.size === next;
+      return { files: changes, order: appendOnly ? undefined : order };
+    },
+    /** Undefined when the saved order does not fit this base. */
+    restoreOrder(
+      overlaid: ScanCache,
+      patch: { readonly paths: readonly string[]; readonly order?: unknown },
+    ): ScanCache | undefined {
+      if (patch.order === undefined) return overlaid;
+      if (!isPathOrder(patch.order)) return undefined;
+      const ordered = [...paths, ...patch.paths.filter((path) => !indexes.has(path))];
+      const restored: ScanCache = new Map();
+      for (const [start, count] of patch.order) {
+        if (start < 0 || count <= 0 || start + count > ordered.length) return undefined;
+        for (const path of ordered.slice(start, start + count)) {
+          const entry = overlaid.get(path);
+          if (entry !== undefined) restored.set(path, entry);
         }
       }
-      if (index < paths.length || changedRows * 4 >= totalRows) return undefined;
-      return changes;
+      return restored;
     },
   };
 }
@@ -246,6 +307,11 @@ export function decodeScanCache(
   if (!root.sessions.every((value) => typeof value === "string")) return cache;
   const models = root.models as readonly string[];
   const sessions = root.sessions as readonly string[];
+  const projects = isRecordArray(root.projects) ? root.projects : [];
+  if (!projects.every((value) => typeof value === "string")) return cache;
+  const forkV11 = version === FORK_PROJECT_PATH_VERSION;
+  // The fork's own v19 (project paths) predates upstream's v19 Claude thinking tokens.
+  const reducerVersion = version === 19 && root.projects !== undefined ? 18 : version;
 
   // Reject entire corrupt entries; partial survivors would appear warm and hide usage until the file changes.
   const decodeRecords = (
@@ -272,7 +338,9 @@ export function decodeScanCache(
       const speedIndex = row[10];
       const rateModelIndex = row[11];
       const unresolvedServiceTierTurnId = row[12];
-      const cacheCreation1h = row.length > 13 && row[13] !== undefined ? row[13] : 0;
+      const cacheCreation1h = row.length > 13 && row[13] !== undefined && !forkV11 ? row[13] : 0;
+      const projectIndex = forkV11 ? row[13] : row[15];
+      const projectPath = typeof projectIndex === "number" ? projects[projectIndex] : undefined;
       const modelCalls = row.length > 14 && row[14] !== undefined ? row[14] : 1;
 
       const speed = typeof speedIndex === "number" ? SPEEDS[speedIndex] : undefined;
@@ -315,6 +383,7 @@ export function decodeScanCache(
         model: string;
         rateModel?: string;
         sessionId: string;
+        projectPath?: string;
         totals: {
           uncachedInputTokens: number;
           cachedInputTokens: number;
@@ -353,6 +422,7 @@ export function decodeScanCache(
               : dedupeKey,
       };
       if (rateModel !== undefined) record.rateModel = rateModel;
+      if (projectPath !== undefined) record.projectPath = projectPath;
       if (cacheCreation1h > 0) record.cacheCreation1hTokens = cacheCreation1h;
       if (calls > 1) record.modelCalls = calls;
       if (supportsUnresolvedTier && unresolvedServiceTierTurnId != null) {
@@ -401,13 +471,22 @@ export function decodeScanCache(
     ) {
       continue;
     }
-    // Keep history for deleted rollouts, but re-parse incompatible reducer state:
-    // v13 1h cache writes, v14 Codex ledgers, v15 rewound Codex counters,
-    // v17 time-keyed Grok turns, v18 Grok modelCalls, v19 Claude thinking tokens,
-    // v21 Grok negative model costs, `grokTurnFallback` all-zero Grok model counts.
+    // Keep history for deleted rollouts, but re-parse incompatible reducer state: v13 1h cache
+    // writes, v14 Codex ledgers, v15 rewound Codex counters, v17 time-keyed Grok turns, v18 Grok
+    // modelCalls, v19 Claude thinking tokens, v21 Grok negative model costs, `grokTurnFallback`
+    // all-zero Grok model counts, `piCacheWrite1h` Pi one-hour cache writes.
+    const provider = entry.p;
+    const records = decodeRecords(entry.r, provider);
+    const tailRecords = decodeRecords(entry.t, provider);
+    if (records === null || tailRecords === null) continue;
     const legacy =
-      (entry.p === "claude" && version < 19) ||
+      // A cache with no `projects` table predates the fork's project paths.
+      (root.projects === undefined &&
+        (provider === "claude" || provider === "codex") &&
+        !records.some((record) => record.projectPath !== undefined)) ||
+      (entry.p === "claude" && reducerVersion < 19) ||
       (entry.p === "grok" && (version < 21 || root.grokTurnFallback !== true)) ||
+      (entry.p === "pi" && root.piCacheWrite1h !== true) ||
       (format.state !== undefined &&
         (version < 6 ||
           (entry.p === "codex" && (version < 14 || (version < 15 && malformedCount > 0)))));
@@ -418,11 +497,6 @@ export function decodeScanCache(
     // and that time keeps a re-emitted older snapshot from billing twice. A grown file re-parses
     // whole instead of resuming.
     const resumable = !legacy && !undated && !(entry.p === "codex" && version < 16);
-
-    const provider = entry.p;
-    const records = decodeRecords(entry.r, provider);
-    const tailRecords = decodeRecords(entry.t, provider);
-    if (records === null || tailRecords === null) continue;
 
     cache.set(path, {
       size: legacy || undated ? -1 : entry.s,

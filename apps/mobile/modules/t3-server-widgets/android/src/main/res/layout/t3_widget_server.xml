@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+  android:id="@+id/t3_widget_root"
+  android:layout_width="match_parent"
+  android:layout_height="match_parent"
+  android:background="@drawable/t3_widget_background"
+  android:orientation="vertical"
+  android:paddingHorizontal="16dp"
+  android:paddingVertical="12dp">
+  <LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="28dp"
+    android:gravity="center_vertical"
+    android:orientation="horizontal">
+    <TextView
+      android:id="@+id/t3_widget_title"
+      android:layout_width="0dp"
+      android:layout_height="wrap_content"
+      android:layout_weight="1"
+      android:ellipsize="end"
+      android:maxLines="1"
+      android:textColor="@color/t3_widget_text"
+      android:textSize="14sp"
+      android:textStyle="bold" />
+    <TextView
+      android:id="@+id/t3_widget_status"
+      android:layout_width="wrap_content"
+      android:layout_height="wrap_content"
+      android:layout_marginStart="8dp"
+      android:maxLines="1"
+      android:textColor="@color/t3_widget_text_secondary"
+      android:textSize="11sp" />
+    <ImageView
+      android:id="@+id/t3_widget_refresh"
+      android:layout_width="34dp"
+      android:layout_height="28dp"
+      android:layout_marginEnd="-8dp"
+      android:contentDescription="@string/t3_widget_refresh"
+      android:scaleType="center"
+      android:src="@drawable/t3_widget_refresh_icon" />
+  </LinearLayout>
+  <TextView
+    android:id="@+id/t3_widget_message"
+    android:layout_width="match_parent"
+    android:layout_height="0dp"
+    android:layout_weight="1"
+    android:gravity="center"
+    android:text="@string/t3_widget_loading"
+    android:textColor="@color/t3_widget_text_secondary"
+    android:textSize="13sp" />
+  <LinearLayout
+    android:id="@+id/t3_widget_rows"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_weight="1"
+    android:orientation="vertical" />
+</LinearLayout>

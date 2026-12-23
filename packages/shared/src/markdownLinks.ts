@@ -21,6 +21,7 @@ import {
   resolveMarkdownLinkPath,
   resolvePathLinkTarget,
   splitFilePathPosition,
+  containerOutputPath,
 } from "./fileLinks.ts";
 
 export { decodeString as decodeMarkdownString };
@@ -480,6 +481,14 @@ export function classifyMarkdownImageSource(
   if (!workspaceRoot) return { _tag: "Blocked" };
 
   return { _tag: "WorkspaceFile", path: joinWorkspacePath(workspaceRoot, path), relative: true };
+}
+
+/**
+ * A tool reports the literal path it read, not a markdown destination. Escape what markdown
+ * resolution would decode or split off, so a name like Grok's `sessions/%2FUsers...` survives.
+ */
+export function viewedImageMarkdownSource(path: string): string {
+  return /^file:/i.test(path) ? path : path.replace(/[%#?]/g, encodeURIComponent);
 }
 
 export function shouldRenderMarkdownImageAsFileLink(
@@ -1253,7 +1262,7 @@ function resolveParsedFileLinkTarget(
   baseDir: string | undefined,
   homeDirectory: string | undefined,
 ): string | null {
-  const pathWithPosition = formatFilePathPosition(target);
+  const pathWithPosition = containerOutputPath(formatFilePathPosition(target), cwd);
   if (!isRelativeFilePath(pathWithPosition)) {
     // Opening a network path makes Windows sign in to its host with the user's
     // NTLM credentials, so only the project's own share becomes a file link.
