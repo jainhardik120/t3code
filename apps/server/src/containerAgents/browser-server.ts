@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- Runs in the browser container, outside the server's Effect runtime.
 /** Runs inside a container agent's browser container, never in the T3 server's own process. */
 import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";

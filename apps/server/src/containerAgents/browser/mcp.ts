@@ -1,5 +1,5 @@
 // This runs in the browser container, outside the server and its Effect runtime.
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- Runs in the browser container, outside the server's Effect runtime.
 import type * as NodeHttp from "node:http";
 
 import type { BrowserTool } from "./tools.ts";

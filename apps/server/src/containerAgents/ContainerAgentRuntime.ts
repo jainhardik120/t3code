@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off
 import * as NodeOS from "node:os";
 
 import { ContainerAgentError, type ThreadId } from "@t3tools/contracts";

@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- isElectron is a build-time constant, so each surface needs its own module instance.
 import { describe, expect, it, vi } from "vite-plus/test";
 
 vi.mock("./env", () => ({ isElectron: false }));

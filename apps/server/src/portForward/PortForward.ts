@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Session tokens come from node:crypto.
+// oxlint-disable effecttsgo/node-builtin-import -- Session tokens come from node:crypto.
 import * as NodeCrypto from "node:crypto";
 
 import { AuthPreviewOperateScope, type ServerSettings } from "@t3tools/contracts";

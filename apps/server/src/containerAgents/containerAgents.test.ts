@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics globalFetchInEffect:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch-in-effect -- The test runs a real HTTP server and fetches from it.
+// oxlint-disable t3code/no-mock-soup-in-tests -- The catalog reads one project row, one secret and one approval; full store doubles add nothing.
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 
@@ -16,7 +16,7 @@ import * as Path from "effect/Path";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-import { containerClaudeQueryOptions } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import { containerClaudeQueryOptions } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
 import * as LayoutCommandApprovals from "../workspace/LayoutCommandApprovals.ts";
 import { resolveAgentParameters } from "./agentDefinition.ts";
 import { makeMcpHandler } from "./browser/mcp.ts";

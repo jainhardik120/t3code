@@ -1,6 +1,5 @@
 // This runs in the browser container, outside the server and its Effect runtime.
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics globalDate:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- Runs in the browser container, outside the server's Effect runtime.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";

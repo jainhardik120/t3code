@@ -24,6 +24,9 @@ const EARLY_STARTUP_CAP_MS = 25;
 const CONNECTION_KICKOFF_YIELD_MS = 4;
 
 void SplashScreen.preventAutoHideAsync().catch(() => {});
+// The iOS splash shows the welcome art; Home fades in under it rather than cutting. Welcome
+// covers the splash with an identical first frame, so the fade is invisible there.
+if (Platform.OS === "ios") SplashScreen.setOptions({ fade: true, duration: 250 });
 prewarmDpopProofKeyPair();
 // The native service ends each task itself; JavaScript only has to accept it.
 AppRegistry.registerHeadlessTask(BACKGROUND_SYNC_TASK, () => () => new Promise(() => {}));

@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- The token swap reads and writes only auth sessions; a recording double shows exactly which.
 import { assert, it } from "@effect/vitest";
 import { AuthOrchestrationReadScope } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";

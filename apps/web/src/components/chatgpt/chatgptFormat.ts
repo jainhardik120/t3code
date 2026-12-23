@@ -1,4 +1,3 @@
-// @effect-diagnostics globalDate:off -- display timestamps derived from wall-clock now
 /**
  * Format a ChatGPT timestamp for display. The API returns list times as ISO
  * strings and message times as epoch seconds, so both are accepted.

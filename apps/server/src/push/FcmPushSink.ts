@@ -20,6 +20,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as PushDevices from "../persistence/PushDevices.ts";
+import { makeForegroundWorkTracker } from "../orchestration-v2/foregroundWork.ts";
 import { shouldPublishAgentAwarenessEvent } from "../relay/AgentAwarenessRelay.ts";
 import {
   FCM_SERVICE_ACCOUNT_SECRET,
@@ -308,9 +309,10 @@ const make = Effect.gen(function* () {
       Stream.runForEach(refreshWidgets),
       Effect.forkScoped,
     );
+    const isForegroundItem = makeForegroundWorkTracker();
     yield* Effect.forkScoped(
       Stream.runForEach(threads.streamDomainEvents, (event) => {
-        if (!shouldPublishAgentAwarenessEvent(event)) {
+        if (!shouldPublishAgentAwarenessEvent(event, isForegroundItem(event))) {
           return Effect.void;
         }
         return worker.enqueue(event.threadId);

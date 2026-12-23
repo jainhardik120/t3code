@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - RS256 signing of the Google service-account JWT needs node:crypto.
+// oxlint-disable effecttsgo/node-builtin-import -- RS256 signing of the Google service-account JWT needs node:crypto.
 import * as NodeCrypto from "node:crypto";
 
 import * as Clock from "effect/Clock";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Proxies raw requests and upgraded sockets before Effect routes them.
+// oxlint-disable effecttsgo/node-builtin-import -- Proxies raw requests and upgraded sockets before Effect routes them.
 import * as NodeHttp from "node:http";
 import * as NodeHttps from "node:https";
 import * as NodeNet from "node:net";
@@ -138,7 +138,7 @@ function upstreamUsesTls(port: number): Promise<boolean> {
       socket.destroy();
       tlsProbes.set(port, { tls });
       // A port can switch servers, so the answer expires; this runs outside Effect.
-      // @effect-diagnostics-next-line globalTimers:off
+      // oxlint-disable-next-line effecttsgo/global-timers -- This runs outside Effect.
       setTimeout(() => tlsProbes.delete(port), TLS_PROBE_TTL_MS).unref();
       resolve(tls);
     };

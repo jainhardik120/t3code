@@ -352,6 +352,7 @@ function PortForwarding(props: {
 
   const page =
     frame === null ? null : (
+      // oxlint-disable-next-line react/iframe-missing-sandbox -- A forwarded dev server is a whole app on its own origin and needs its scripts and storage.
       <iframe
         ref={frameRef}
         key={frame.src}

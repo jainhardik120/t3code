@@ -1,6 +1,5 @@
 // This runs in the browser container, outside the server and its Effect runtime.
-// @effect-diagnostics nodeBuiltinImport:off
-// @effect-diagnostics extendsNativeError:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/extends-native-error -- Runs in the browser container, outside the server's Effect runtime.
 import * as NodeTimersPromises from "node:timers/promises";
 
 import type { Locator, Page } from "playwright-core";

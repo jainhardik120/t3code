@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - the home path is only shortened for display.
 import * as NodeOS from "node:os";
 
 import type { OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";

@@ -1,5 +1,5 @@
 // Exercises the raw Node proxy against a real upstream, the way a dev server sees it.
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- The test drives real HTTP and TCP servers.
 import * as NodeHttp from "node:http";
 import * as NodeNet from "node:net";
 import { afterEach, describe, expect, it } from "vite-plus/test";

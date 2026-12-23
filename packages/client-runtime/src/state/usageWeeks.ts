@@ -1,5 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- self-hosted feature, English only */
-// @effect-diagnostics globalDate:off -- calendar days and hours in the viewer's own zone
+// oxlint-disable effecttsgo/global-date -- Calendar days and hours in the viewer's own zone.
 import type { UsageWeek, UsageWeekSlot } from "@t3tools/contracts";
 import { formatUsd } from "@t3tools/shared/usageFormat";
 

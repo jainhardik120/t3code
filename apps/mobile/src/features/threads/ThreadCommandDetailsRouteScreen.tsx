@@ -1,4 +1,5 @@
 /* oxlint-disable t3code/no-untranslated-copy -- Self-hosted screens ship in English only. */
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { StaticScreenProps } from "@react-navigation/native";
 import {
   buildAgentProcessTree,
@@ -33,7 +34,7 @@ import { useThreadAgentActivity } from "../../state/agentActivity";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { useTurnItemDetail } from "../../state/queries";
-import { useThreadVisibleTurnItems } from "../../state/use-thread-detail";
+import { useTimelineVisibleTurnItems } from "../../state/use-thread-detail";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { useCommandOutputStreaming } from "./thread-command-output";
 
@@ -52,7 +53,7 @@ export function ThreadCommandDetailsRouteScreen(props: Props) {
   const environmentId = EnvironmentId.make(props.route.params.environmentId);
   const threadId = ThreadId.make(props.route.params.threadId);
   const insets = useSafeAreaInsets();
-  const turnItems = useThreadVisibleTurnItems({ environmentId, threadId });
+  const turnItems = useTimelineVisibleTurnItems(scopeThreadRef(environmentId, threadId));
   const itemId = TurnItemId.make(props.route.params.itemId);
   const loaded = turnItems.find(
     (entry) => entry.sourceItemId === itemId && entry.item.type === "command_execution",

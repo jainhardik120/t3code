@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off - the test builds a path under the real home folder.
 import * as NodeOS from "node:os";
 
 import { assert, it } from "@effect/vitest";
