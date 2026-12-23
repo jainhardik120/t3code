@@ -173,6 +173,7 @@ export interface PendingSend {
 export const pendingSendAtom = Atom.make<PendingSend | null>(null);
 
 let sendCounter = 0;
+const nextSendId = () => ++sendCounter;
 
 /**
  * Send a message to ChatGPT, streaming the reply. The connector drives the real
@@ -202,7 +203,7 @@ export const useChatGptSend = (): {
     const text = input.text.trim();
     if (text.length === 0) return { ok: false, conversationId: null, error: "Message is empty." };
 
-    const sendId = ++sendCounter;
+    const sendId = nextSendId();
     const mine = (prev: PendingSend | null): prev is PendingSend =>
       prev !== null && prev.sendId === sendId;
 

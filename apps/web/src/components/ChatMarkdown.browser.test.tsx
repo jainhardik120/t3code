@@ -250,6 +250,7 @@ import {
   serializeTableElementToHtml,
 } from "@t3tools/shared/markdownClipboard";
 import { readAloudController } from "../speech/readAloud";
+import { fileServerHref } from "../fileServerLink";
 import {
   jumpReadAloudOnClick,
   readAloudHighlightRoot,
@@ -1835,7 +1836,7 @@ describe("ChatMarkdown inline code paths of another OS", () => {
         [...container.querySelectorAll(".chat-markdown-file-link")].map((chip) =>
           chip.getAttribute("href"),
         ),
-      ).toEqual(chips),
+      ).toEqual(chips.map((path) => fileServerHref(path) ?? path)),
     );
     // An unlinked path still reads as code.
     if (!chips.includes(windowsPath)) {
@@ -1862,7 +1863,7 @@ describe("ChatMarkdown inline code paths of another OS", () => {
         [...container.querySelectorAll(".chat-markdown-file-link")].map((chip) =>
           chip.getAttribute("href"),
         ),
-      ).toEqual(chips),
+      ).toEqual(chips.map((path) => fileServerHref(path) ?? path)),
     );
     // An unlinked path still reads as written.
     if (!chips.includes(windowsUrlPath)) {
